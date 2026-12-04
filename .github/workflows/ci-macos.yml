@@ -64,11 +64,6 @@ jobs:
             name: "macOS-arm64-b"
             arch: "arm64"
             build_docs: "OFF"
-          # fork build: third arm64 runner image, each image has its own capacity
-          - os: "macos-14"
-            name: "macOS-arm64-c"
-            arch: "arm64"
-            build_docs: "OFF"
     steps:
       - name: Install Apple certificate
         uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466  # v7.0.0
@@ -118,7 +113,9 @@ jobs:
       - name: Sync Python tools
         run: |
           uv_sync_args=(
-            --locked
+            # fork build: --frozen, because --locked re-reads every path source and the Linux-only
+            # flatpak-builder-tools checkout is not part of this fork
+            --frozen
             --python "${PYTHON_VERSION}"
             --no-python-downloads
             --no-install-project
