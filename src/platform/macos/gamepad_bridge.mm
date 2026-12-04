@@ -108,8 +108,13 @@ namespace platf {
     if (!context.runtime) {
       return -1;
     }
-    if (context.runtime->capabilities().supports_gamepad) {
-      return virtualhid::alloc_gamepad(context, id, metadata, std::move(feedback_queue));
+    // libvirtualhid reports macOS gamepads whether or not its broker is installed, and creation
+    // fails without it; fall back to the native controller then, as before the broker existed.
+    if (context.runtime->capabilities().supports_gamepad && virtualhid::alloc_gamepad(context, id, metadata, feedback_queue) == 0) {
+      return 0;
+    }
+    if (virtualhid::has_gamepad(context, id.globalIndex)) {
+      return -1;  // the slot still holds a libvirtualhid controller, do not add a native one beside it
     }
     return macos::allocate_gamepad_slot(context.macos_gamepads, id.globalIndex, macos::create_native_gamepad);
   }
