@@ -879,8 +879,6 @@ namespace display_device {
           BOOST_LOG(info) << "Reusing persistent virtual display " << vd_id << " (" << width << "x" << height << "@" << fps << "Hz" << (hidpi ? ", HiDPI" : "") << ")";
         } else {
           BOOST_LOG(info) << "Created virtual display " << vd_id << " (" << width << "x" << height << "@" << fps << "Hz" << (hidpi ? ", HiDPI" : "") << ")";
-          // Give the window server time to register the display before capture
-          std::this_thread::sleep_for(5s);
         }
       } else {
         BOOST_LOG(warning) << "Failed to create virtual display, falling back to existing display";

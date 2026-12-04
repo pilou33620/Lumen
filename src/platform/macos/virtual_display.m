@@ -199,17 +199,22 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
   // Write display ID to file so launch scripts can find the virtual display
   [@(displayID).stringValue writeToFile:@"/tmp/sunshine_vd_id" atomically:YES encoding:NSUTF8StringEncoding error:nil];
 
-  // Verify from parent process too
-  CGDirectDisplayID activeDisplays[32];
+  // Wait until this process sees the display too, instead of a fixed delay on the session start path:
+  // up to 5s, then a short settle for the mode switch. ScreenCaptureKit retries on its own if it lags.
+  BOOL found = NO;
   uint32_t displayCount = 0;
-  if (CGGetActiveDisplayList(32, activeDisplays, &displayCount) == kCGErrorSuccess) {
-    BOOL found = NO;
-    for (uint32_t i = 0; i < displayCount; i++) {
-      if (activeDisplays[i] == displayID) { found = YES; break; }
+  for (int attempt = 0; attempt < 50 && !found; attempt++) {
+    CGDirectDisplayID activeDisplays[32];
+    if (CGGetActiveDisplayList(32, activeDisplays, &displayCount) == kCGErrorSuccess) {
+      for (uint32_t i = 0; i < displayCount; i++) {
+        if (activeDisplays[i] == displayID && CGDisplayBounds(displayID).size.width > 0) { found = YES; break; }
+      }
     }
-    NSLog(@"[Sunshine] Parent sees display %u: %@ in CGGetActiveDisplayList (%u total)",
-          displayID, found ? @"FOUND" : @"NOT found", displayCount);
+    if (!found) usleep(100000);  // 100ms
   }
+  usleep(500000);  // 500ms
+  NSLog(@"[Sunshine] Parent sees display %u: %@ in CGGetActiveDisplayList (%u total)",
+        displayID, found ? @"FOUND" : @"NOT found", displayCount);
 
   pthread_mutex_unlock(&vd_mutex);
   return displayID;

@@ -126,13 +126,44 @@ jobs:
           # uv.lock pins external artifacts; the reviewed local lizardbyte-common build hook is required.
           uv sync "${uv_sync_args[@]}"  # NOSONAR(githubactions:S8541, githubactions:S8544)
 
+      # fork build: link the FFmpeg carrying the VideoToolbox frame_drain patch (vt_drain), which keeps
+      # encoder latency near one frame instead of four. Only FFmpeg is rebuilt, then cached.
+      - name: Cache patched FFmpeg bundle
+        id: ffmpeg_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lumen-ffmpeg-bundle/bundle
+          key: ffmpeg-bundle-${{ matrix.os }}-${{ hashFiles('third-party/ffmpeg-patches/build-bundle.sh', 'third-party/ffmpeg-patches/build-deps/**') }}
+
+      - name: Build patched FFmpeg bundle
+        if: steps.ffmpeg_cache.outputs.cache-hit != 'true'
+        # without it the build still works, with the stock FFmpeg and a frame_drain warning in the log
+        continue-on-error: true
+        env:
+          WORK: ${{ runner.temp }}/lumen-ffmpeg-bundle
+        run: |
+          if ! third-party/ffmpeg-patches/build-bundle.sh; then
+            rm -rf "${WORK}/bundle"  # never cache a half-built bundle
+            exit 1
+          fi
+          touch "${WORK}/bundle/ffmpeg/.frame_drain_ok"
+
       - name: Configure
         env:
           # fork build: ad-hoc sign when no Developer ID is configured
           APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY || '-' }}
         run: |
           mkdir -p build
+          ffmpeg_args=()
+          ffmpeg_bundle="${RUNNER_TEMP}/lumen-ffmpeg-bundle/bundle/ffmpeg"
+          if [[ -f "${ffmpeg_bundle}/.frame_drain_ok" ]]; then
+            echo "Using patched FFmpeg bundle: ${ffmpeg_bundle}"
+            ffmpeg_args=(-DFFMPEG_PREPARED_BINARIES="${ffmpeg_bundle}")
+          else
+            echo "::warning::Patched FFmpeg bundle unavailable, linking stock FFmpeg (no vt_drain)"
+          fi
           cmake \
+            "${ffmpeg_args[@]}" \
             -B build \
             -S . \
             -DBUILD_DOCS="${{ matrix.build_docs }}" \
