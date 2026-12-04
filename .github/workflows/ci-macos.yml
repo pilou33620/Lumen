@@ -58,7 +58,7 @@ jobs:
           - os: "macos-26"  # fork build: Apple Silicon DMG for the Mac mini
             name: "macOS-arm64"
             arch: "arm64"
-            build_docs: "ON"
+            build_docs: "OFF"  # fork build: Doxygen fails on undocumented macOS sources, the DMG does not need docs
           # fork build: second arm64 attempt instead of Intel, arm64 runners are rarely assigned
           - os: "macos-15"
             name: "macOS-arm64-b"
