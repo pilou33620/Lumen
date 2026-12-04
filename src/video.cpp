@@ -3043,6 +3043,13 @@ namespace video {
     void *channel_data
   ) {
     config = resolve_dynamic_range(*chosen_encoder, config);
+#ifdef __APPLE__
+    // With HDR capture off the picture is SDR anyway, so a 10-bit session only costs encode time.
+    if (config.dynamicRange && config::video.vt.capture_dynamic_range_macos == "sdr") {
+      BOOST_LOG(info) << "Client asked for 10-bit HDR, but capture_dynamic_range_macos is sdr: streaming 8-bit SDR"sv;
+      config.dynamicRange = 0;
+    }
+#endif
 
     auto idr_events = mail->event<bool>(mail::idr);
 
@@ -3504,6 +3511,15 @@ namespace video {
     BOOST_LOG(info);
 
     auto &encoder = *chosen_encoder;
+
+#ifdef __APPLE__
+    // An automatic choice falls through to libx264 when VideoToolbox fails its probe, which streams
+    // with far higher latency and only says so at info level. Fatal shows on the web UI home page.
+    if (config::video.encoder.empty() && encoder.name != "videotoolbox"sv) {
+      BOOST_LOG(fatal) << "VideoToolbox hardware encoder is unavailable, streaming with the "sv << encoder.name
+                       << " encoder instead: expect much higher latency. Check Screen Recording permission and the log above."sv;
+    }
+#endif
 
     last_encoder_probe_supported_ref_frames_invalidation = (encoder.flags & REF_FRAMES_INVALIDATION);
     last_encoder_probe_supported_yuv444_for_codec[0] = encoder.h264[encoder_t::PASSED] &&

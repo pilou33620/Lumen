@@ -118,6 +118,13 @@ const config = ref(props.config)
     </div>
     <Checkbox v-if="platform === 'macos'"
               class="mb-3"
+              id="drop_stale_frames_macos"
+              locale-prefix="config"
+              v-model="config.drop_stale_frames_macos"
+              default="true"
+    ></Checkbox>
+    <Checkbox v-if="platform === 'macos'"
+              class="mb-3"
               id="show_cursor"
               locale-prefix="config"
               v-model="config.show_cursor"

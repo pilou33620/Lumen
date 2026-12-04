@@ -1612,6 +1612,27 @@ supported on the current platform.
     </tr>
 </table>
 
+### drop_stale_frames_macos
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">On macOS, when the encoder falls behind and ScreenCaptureKit delivers queued frames back to back, drop frames older than two frame intervals (at most two in a row) instead of sending a burst of old frames. The newest dropped frame is still sent when the display goes idle. The log reports the number of dropped frames.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            drop_stale_frames_macos = disabled
+            @endcode</td>
+    </tr>
+</table>
+
 ### show_cursor
 
 <table>
@@ -3236,7 +3257,7 @@ supported on the current platform.
     <tr>
         <td rowspan="4">Choices</td>
         <td>auto</td>
-        <td>let ffmpeg decide</td>
+        <td>hardware only, same as disabled</td>
     </tr>
     <tr>
         <td>disabled</td>

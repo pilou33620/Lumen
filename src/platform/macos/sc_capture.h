@@ -36,6 +36,8 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) int frameHeight;
 @property (nonatomic, assign) BOOL captureAudio;
 @property (nonatomic, assign) BOOL showsCursor;
+/// Drop frames that waited in the ScreenCaptureKit queue for more than two frame intervals.
+@property (nonatomic, assign) BOOL dropStaleFrames;
 
 @property (nonatomic, strong) SCStream *stream;
 @property (nonatomic, strong) SCShareableContent *shareableContent;
@@ -62,6 +64,8 @@ typedef void (^AudioSampleCallbackBlock)(CMSampleBufferRef);
 
 /// Number of ScreenCaptureKit deliveries that carried no image and were not forwarded downstream.
 - (NSUInteger)idleSampleBuffersSkipped;
+/// Number of frames dropped because they were older than two frame intervals when delivered.
+- (NSUInteger)staleSampleBuffersDropped;
 - (dispatch_semaphore_t)captureVideo:(VideoFrameCallbackBlock)videoCallback
                          audioCallback:(AudioSampleCallbackBlock)audioCallback;
 - (void)stopCapture;

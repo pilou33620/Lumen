@@ -471,6 +471,8 @@
     "virtual_display_hidpi_desc": "Garde l'écran virtuel en mode Retina 2x pour que textes et fenêtres restent lisibles en haute résolution (4K par exemple). Désactivé : mode natif 1x, plus léger pour le GPU.",
     "virtual_display_persist": "Garder l'écran virtuel entre deux streams",
     "virtual_display_persist_desc": "Laisse l'écran virtuel branché comme écran secondaire après un stream pour que la connexion suivante démarre plus vite. Désactivé : il est supprimé à la fin du stream, pour que fenêtres et pointeur ne se retrouvent pas sur un écran invisible.",
+    "drop_stale_frames_macos": "Jeter les images en retard après un ralentissement",
+    "drop_stale_frames_macos_desc": "Quand l'encodeur prend du retard, saute les images qui ont attendu plus de deux intervalles au lieu de les envoyer en rafale, ce qui se voit comme un pic de latence. La dernière image est toujours envoyée. Le journal indique combien d'images ont été jetées.",
     "show_cursor": "Afficher le curseur de l'hôte",
     "show_cursor_desc": "Inclut le curseur de l'hôte dans le flux capturé. Activé par défaut.",
     "capture_dynamic_range_macos": "Capture HDR (macOS)",

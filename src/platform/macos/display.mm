@@ -403,6 +403,7 @@ namespace platf {
 
     capture_e capture(const push_captured_image_cb_t &push_captured_image_cb, const pull_free_image_cb_t &pull_free_image_cb, bool *cursor) override {
       sc_capture.showsCursor = *cursor;
+      sc_capture.dropStaleFrames = config::video.drop_stale_frames_macos;
 
       // ScreenCaptureKit delivers frames on its sample handler queue while the polling loop below
       // runs on the capture thread. Both paths touch the image pool owned by
@@ -437,6 +438,7 @@ namespace platf {
       // Poll with timeout instead of waiting forever, so the capture thread
       // can respond to session shutdown or cursor toggle without reconnecting.
       std::uint64_t reported_idle_skips {};
+      std::uint64_t reported_stale_drops {};
       auto next_idle_report = std::chrono::steady_clock::now() + idle_report_interval;
 
       while (dispatch_semaphore_wait(signal, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)) != 0) {
@@ -454,6 +456,11 @@ namespace platf {
           if (skipped != reported_idle_skips) {
             BOOST_LOG(debug) << "Video: skipped "sv << (skipped - reported_idle_skips) << " idle sample buffers, "sv << skipped << " total"sv;
             reported_idle_skips = skipped;
+          }
+          const auto stale = (std::uint64_t) [sc_capture staleSampleBuffersDropped];
+          if (stale != reported_stale_drops) {
+            BOOST_LOG(info) << "Video: dropped "sv << (stale - reported_stale_drops) << " stale frames (older than two frame intervals), "sv << stale << " total"sv;
+            reported_stale_drops = stale;
           }
         }
 

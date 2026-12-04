@@ -307,6 +307,8 @@
     "virtual_display_hidpi_desc": "Keep the virtual display in a Retina 2x mode so text and windows stay readable at high resolutions such as 4K. Off uses native 1x, which is lighter for the GPU.",
     "virtual_display_persist": "Keep the virtual display between streams",
     "virtual_display_persist_desc": "Leave the virtual display connected as a secondary display after a stream so the next connection starts faster. Turn it off to remove it when the stream ends, so windows and the pointer cannot end up on a display nobody sees.",
+    "drop_stale_frames_macos": "Drop late frames after a slowdown",
+    "drop_stale_frames_macos_desc": "When the encoder falls behind, skip frames that waited more than two frame intervals instead of sending them in a burst, which shows up as a latency spike. The last picture is always sent. The log reports how many frames were dropped.",
     "show_cursor": "Show host cursor",
     "show_cursor_desc": "Include the host cursor in the captured stream. Enabled by default.",
     "macos_smooth_scrolling": "macOS Smooth Scrolling Optimization",

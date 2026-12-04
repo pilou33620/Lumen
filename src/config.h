@@ -272,6 +272,7 @@ namespace config {
     int virtual_display_fps;  ///< Virtual display refresh rate in Hz, 0 to follow the client (macOS only).
     bool virtual_display_hidpi;  ///< Use a HiDPI (Retina 2x) mode on the virtual display instead of native 1x (macOS only).
     bool virtual_display_persist;  ///< Keep the virtual display as a secondary display between streams for faster reconnects (macOS only).
+    bool drop_stale_frames_macos;  ///< Drop captured frames that waited more than two frame intervals instead of sending them in a burst (macOS only).
     bool show_cursor;  ///< Whether to show the cursor in the captured stream.
 
     int max_bitrate;  ///< Maximum bitrate ceiling in kbps for bitrate requested from the client.

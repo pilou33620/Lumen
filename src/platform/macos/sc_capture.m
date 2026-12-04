@@ -17,6 +17,15 @@ API_AVAILABLE(macos(12.3))
 
   /// ScreenCaptureKit deliveries that carried no image content and were not forwarded downstream.
   NSUInteger _idleSampleBuffersSkipped;
+
+  /// Frames dropped as stale, and the current run of consecutive drops (bounded so video never freezes).
+  NSUInteger _staleSampleBuffersDropped;
+  NSUInteger _consecutiveStaleDrops;
+  /// Host time, in seconds, at which the previous frame with an image was delivered to this object.
+  double _lastImageArrival;
+
+  /// Newest dropped frame, delivered on the next idle status delivery so a burst's final picture is kept.
+  CMSampleBufferRef _pendingStaleSample;
 }
 
 + (BOOL)isAvailable {
@@ -153,6 +162,48 @@ API_AVAILABLE(macos(12.3))
     NSUInteger skipped = _idleSampleBuffersSkipped;
     os_unfair_lock_unlock(&_stateLock);
     return skipped;
+}
+
+- (NSUInteger)staleSampleBuffersDropped {
+    os_unfair_lock_lock(&_stateLock);
+    NSUInteger dropped = _staleSampleBuffersDropped;
+    os_unfair_lock_unlock(&_stateLock);
+    return dropped;
+}
+
+/**
+ * @brief Decide whether a delivered frame is too old to be worth encoding.
+ *
+ * When the encoder falls behind, ScreenCaptureKit queues frames (queueDepth 16) and then delivers them
+ * back to back, which the client sees as a burst of old frames. A frame is dropped only inside such
+ * a burst (it arrived less than half a frame interval after the previous one) and when it is older
+ * than two frame intervals, so a steadily late but regular stream is never thinned out. Never more
+ * than two in a row are dropped, so a permanently slow encoder still gets every third frame.
+ *
+ * @param sampleBuffer Delivered sample, whose presentation time is on the host clock.
+ * @return YES to drop the frame.
+ */
+- (BOOL)shouldDropStaleSample:(CMSampleBufferRef)sampleBuffer {
+    const CMTime sampleTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
+    if (!self.dropStaleFrames || !CMTIME_IS_VALID(sampleTime)) {
+        return NO;
+    }
+    const double now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));
+    const double age = now - CMTimeGetSeconds(sampleTime);
+
+    os_unfair_lock_lock(&_stateLock);
+    const double interval = 1.0 / (_frameRate > 0 ? _frameRate : 60);
+    const BOOL in_burst = now - _lastImageArrival < 0.5 * interval;
+    _lastImageArrival = now;
+    const BOOL drop = in_burst && age > 2.0 * interval && _consecutiveStaleDrops < 2;
+    if (drop) {
+        ++_consecutiveStaleDrops;
+        ++_staleSampleBuffersDropped;
+    } else {
+        _consecutiveStaleDrops = 0;
+    }
+    os_unfair_lock_unlock(&_stateLock);
+    return drop;
 }
 
 - (SCDisplay *)findDisplayWithID:(CGDirectDisplayID)displayID {
@@ -358,6 +409,7 @@ API_AVAILABLE(macos(12.3))
 
         self.videoCallback = nil;
         self.audioCallback = nil;
+        [self clearPendingStaleSample];
     }
 }
 
@@ -400,6 +452,66 @@ API_AVAILABLE(macos(12.3))
     }
 }
 
+#pragma mark - Stale frame handling
+
+- (void)setPendingStaleSample:(CMSampleBufferRef)sampleBuffer {
+    CFRetain(sampleBuffer);
+    os_unfair_lock_lock(&_stateLock);
+    CMSampleBufferRef previous = _pendingStaleSample;
+    _pendingStaleSample = sampleBuffer;
+    os_unfair_lock_unlock(&_stateLock);
+    if (previous) {
+        CFRelease(previous);
+    }
+}
+
+/// Take ownership of the pending stale frame, or NULL when there is none.
+- (CMSampleBufferRef)takePendingStaleSample {
+    os_unfair_lock_lock(&_stateLock);
+    CMSampleBufferRef pending = _pendingStaleSample;
+    _pendingStaleSample = NULL;
+    os_unfair_lock_unlock(&_stateLock);
+    return pending;
+}
+
+- (void)clearPendingStaleSample {
+    CMSampleBufferRef pending = [self takePendingStaleSample];
+    if (pending) {
+        CFRelease(pending);
+    }
+}
+
+/// Hand one captured frame to the video callback.
+- (void)deliverVideoSample:(CMSampleBufferRef)sampleBuffer {
+    // Take our own reference to the callback under the lock, then deliver outside of it:
+    // stopCapture can be called from another thread at any point and releases the callback.
+    VideoFrameCallbackBlock callback = nil;
+    CMSampleBufferRef delivered = NULL;
+
+    @synchronized(self) {
+        if (!self.stopping && self.videoCallback) {
+            callback = Block_copy(self.videoCallback);
+            delivered = (CMSampleBufferRef) CFRetain(sampleBuffer);
+        }
+    }
+
+    if (!callback || !delivered) {
+        return;
+    }
+
+    bool continueCapture = callback(delivered) ? true : false;
+
+    CFRelease(delivered);
+    Block_release(callback);
+
+    if (!continueCapture) {
+        self.stopping = YES;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [self stopCapture];
+        });
+    }
+}
+
 #pragma mark - SCStreamOutput
 
 - (void)stream:(SCStream *)stream
@@ -409,6 +521,12 @@ API_AVAILABLE(macos(12.3))
     if (type == SCStreamOutputTypeScreen) {
         CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
         if (!pixelBuffer) {
+            CMSampleBufferRef pending = [self takePendingStaleSample];
+            if (pending) {
+                [self deliverVideoSample:pending];
+                CFRelease(pending);
+                return;
+            }
             // ScreenCaptureKit emits status deliveries with no image content while the display is
             // idle. video::captureThread() already maintains the minimum frame rate by re-encoding
             // the previous frame, so forwarding the last valid sample here only pushed the same
@@ -419,33 +537,15 @@ API_AVAILABLE(macos(12.3))
             return;
         }
 
-        // Take our own reference to the callback under the lock, then deliver outside of it:
-        // stopCapture can be called from another thread at any point and releases the callback.
-        VideoFrameCallbackBlock callback = nil;
-        CMSampleBufferRef delivered = NULL;
-
-        @synchronized(self) {
-            if (!self.stopping && self.videoCallback) {
-                callback = Block_copy(self.videoCallback);
-                delivered = (CMSampleBufferRef) CFRetain(sampleBuffer);
-            }
-        }
-
-        if (!callback || !delivered) {
+        if ([self shouldDropStaleSample:sampleBuffer]) {
+            // Keep the newest dropped frame: if the display goes idle right after the burst, it is the
+            // final picture and must still reach the client.
+            [self setPendingStaleSample:sampleBuffer];
             return;
         }
 
-        bool continueCapture = callback(delivered) ? true : false;
-
-        CFRelease(delivered);
-        Block_release(callback);
-
-        if (!continueCapture) {
-            self.stopping = YES;
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                [self stopCapture];
-            });
-        }
+        [self clearPendingStaleSample];
+        [self deliverVideoSample:sampleBuffer];
     } else if (type == SCStreamOutputTypeAudio) {
         AudioSampleCallbackBlock callback = nil;
 
