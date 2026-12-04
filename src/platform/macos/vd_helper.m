@@ -3,7 +3,7 @@
  * @brief Helper process to create and hold a CGVirtualDisplay.
  *
  * Spawned by Sunshine to create virtual displays in a clean process context.
- * Usage: vd_helper <width> <height> <fps>
+ * Usage: vd_helper <width> <height> <fps> [hidpi|native]
  * Outputs: displayID on stdout (or "0" on failure)
  * Stays alive holding the display until SIGTERM is received.
  *
@@ -290,7 +290,7 @@ static NSArray<CGVirtualDisplayMode *> *buildDisplayModes(int width, int height,
 
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
-    if (argc != 4) {
+    if (argc != 4 && argc != 5) {
       fprintf(stdout, "0\n");
       fflush(stdout);
       return 1;
@@ -299,6 +299,7 @@ int main(int argc, const char *argv[]) {
     int width = atoi(argv[1]);
     int height = atoi(argv[2]);
     int fps = atoi(argv[3]);
+    const BOOL keepHiDPI = argc == 5 && strcmp(argv[4], "hidpi") == 0;
 
     if (width <= 0 || height <= 0 || fps <= 0) {
       fprintf(stdout, "0\n");
@@ -431,7 +432,8 @@ int main(int argc, const char *argv[]) {
     // The display starts as retina 2x (logical=half, pixel=full).
     // For streaming, we want native 1x (logical=full, pixel=full) to avoid
     // compositor overhead that causes latency and FPS drops.
-    {
+    // With HiDPI requested, stay at retina 2x so the desktop is not tiny on high-resolution clients.
+    if (!keepHiDPI) {
       NSDictionary *opts = @{(NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES};
       CFArrayRef allModes = CGDisplayCopyAllDisplayModes(resultID, (CFDictionaryRef)opts);
       if (allModes) {

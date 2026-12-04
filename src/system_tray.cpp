@@ -368,7 +368,7 @@ namespace system_tray {
       set_permission_menu_item(
         menu,
         index,
-        std::format("{} - {}", status[index].name, status[index].granted ? "Granted" : "Needed"),
+        std::format("{} - {}", status[index].name, status[index].granted ? "Accordée" : "Requise"),
         false,
         tray_permission_item_cb
       );
@@ -382,7 +382,7 @@ namespace system_tray {
       set_permission_menu_item(
         menu,
         index,
-        std::format("Start at login - {}", platf::autostart_enabled() ? "On" : "Off"),
+        std::format("Ouvrir à la connexion - {}", platf::autostart_enabled() ? "Oui" : "Non"),
         false,
         tray_autostart_item_cb
       );
@@ -392,7 +392,7 @@ namespace system_tray {
     // Most grants only apply to a process that starts over, and a menu that says
     // "Granted" is the one place that has to say what happens next.
     menu[index] = {.text = "-"};
-    set_permission_menu_item(menu, index + 1, "Quit and reopen Sunshine after granting", true);
+    set_permission_menu_item(menu, index + 1, "Quitter puis rouvrir après avoir accordé", true);
   }
 
   /**
@@ -424,19 +424,19 @@ namespace system_tray {
   #endif
     .menu =
       (struct tray_menu[]) {
-        // Tray menu labels currently use the project's English source strings.
-        {.text = "Open Sunshine", .cb = tray_open_ui_cb},
+        // Labels are French for this fork; the Windows-only Virtual HID Driver entries keep the English source strings.
+        {.text = "Ouvrir l'interface", .cb = tray_open_ui_cb},
   #ifdef __APPLE__
         // Without these four permissions Lumen streams a black screen and takes no
         // input, and a first-time user has no way to find out that they are missing.
-        {.text = "Permissions", .submenu = permission_menu.data()},
+        {.text = "Autorisations", .submenu = permission_menu.data()},
   #endif
         {.text = "-"},
   #ifdef _WIN32
         {.text = "Virtual HID Driver", .submenu = virtualhid_license_menu.data()},
         {.text = "-"},
   #endif
-        {.text = "Donate",
+        {.text = "Faire un don",
          .submenu =
            (struct tray_menu[]) {
              {.text = "GitHub Sponsors", .cb = tray_donate_github_cb},
@@ -449,8 +449,8 @@ namespace system_tray {
   #ifdef _WIN32
         {.text = "Reset Display Device Config", .cb = tray_reset_display_device_config_cb},
   #endif
-        {.text = "Restart", .cb = tray_restart_cb},
-        {.text = "Quit", .cb = tray_quit_cb},
+        {.text = "Redémarrer", .cb = tray_restart_cb},
+        {.text = "Quitter", .cb = tray_quit_cb},
         {.text = nullptr}
       },
   #ifdef _WIN32
@@ -1053,9 +1053,9 @@ namespace system_tray {
     tray.icon = tray.allIconPaths[2];
     tray_update(&tray);
     tray.icon = tray.allIconPaths[2];
-    tray.notification_title = "Stream Started";
+    tray.notification_title = "Streaming démarré";
 
-    static std::string msg = std::format("Streaming started for {}", app_name);
+    static std::string msg = std::format("Streaming démarré pour {}", app_name);
     tray.notification_text = msg.c_str();
     tray.tooltip = msg.c_str();
     tray.notification_icon = tray.allIconPaths[2];
@@ -1081,9 +1081,9 @@ namespace system_tray {
     tray.icon = tray.allIconPaths[3];
     tray_update(&tray);
 
-    static std::string msg = std::format("Streaming paused for {}", app_name);
+    static std::string msg = std::format("Streaming en pause pour {}", app_name);
     tray.icon = tray.allIconPaths[3];
-    tray.notification_title = "Stream Paused";
+    tray.notification_title = "Streaming en pause";
     tray.notification_text = msg.c_str();
     tray.tooltip = msg.c_str();
     tray.notification_icon = tray.allIconPaths[3];
@@ -1109,10 +1109,10 @@ namespace system_tray {
     tray.icon = tray.allIconPaths[0];
     tray_update(&tray);
 
-    static std::string msg = std::format("Application {} successfully stopped", app_name);
+    static std::string msg = std::format("Application {} arrêtée", app_name);
     tray.icon = tray.allIconPaths[0];
     tray.notification_icon = tray.allIconPaths[0];
-    tray.notification_title = "Application Stopped";
+    tray.notification_title = "Application arrêtée";
     tray.notification_text = msg.c_str();
     tray.tooltip = PROJECT_NAME;
     tray_update(&tray);
@@ -1131,8 +1131,8 @@ namespace system_tray {
     tray.icon = tray.allIconPaths[0];
     tray_update(&tray);
     tray.icon = tray.allIconPaths[0];
-    tray.notification_title = "Incoming Pairing Request";
-    tray.notification_text = "Click here to complete the pairing process";
+    tray.notification_title = "Demande d'appairage";
+    tray.notification_text = "Cliquez ici pour terminer l'appairage";
     tray.notification_icon = tray.allIconPaths[1];
     tray.tooltip = PROJECT_NAME;
     tray.notification_cb = []() {

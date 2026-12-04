@@ -102,7 +102,7 @@ namespace platf {
         static const std::vector<permission_t> permissions {
           permission_t {
             "screen_capture",
-            "Screen Recording",
+            "Enregistrement de l'écran",
             "capture the desktop for the video stream",
             std::string {k_pane_screen_capture},
             "switch Sunshine/Lumen on in the list",
@@ -115,7 +115,7 @@ namespace platf {
           },
           permission_t {
             "accessibility",
-            "Accessibility",
+            "Accessibilité",
             "post keyboard, mouse and scroll events",
             std::string {k_pane_accessibility},
             "switch Sunshine/Lumen on in the list",

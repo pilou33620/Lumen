@@ -26,6 +26,7 @@ static uint32_t vd_display_id = 0;
 static int vd_width = 0;
 static int vd_height = 0;
 static int vd_fps = 0;
+static bool vd_hidpi = false;
 static bool vd_reused = false;
 
 // Get the path to the vd_helper binary (same directory as sunshine)
@@ -44,13 +45,13 @@ static NSString *helperPath(void) {
   return [dir stringByAppendingPathComponent:@"vd_helper"];
 }
 
-uint32_t virtual_display_create(int width, int height, int fps) {
+uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
   pthread_mutex_lock(&vd_mutex);
   vd_reused = false;
 
   // Reuse existing persistent vd_helper if alive and parameters match
   if (vd_helper_pid > 0 && vd_display_id != 0 && kill(vd_helper_pid, 0) == 0 &&
-      vd_width == width && vd_height == height && vd_fps == fps) {
+      vd_width == width && vd_height == height && vd_fps == fps && vd_hidpi == hidpi) {
     NSLog(@"[Sunshine] Reusing persistent virtual display %u (pid=%d, %dx%d@%dHz)",
           vd_display_id, vd_helper_pid, width, height, fps);
     kill(vd_helper_pid, SIGUSR1);
@@ -88,7 +89,7 @@ uint32_t virtual_display_create(int width, int height, int fps) {
     return 0;
   }
 
-  NSLog(@"[Sunshine] Spawning vd_helper: %@ %d %d %d", helper, width, height, fps);
+  NSLog(@"[Sunshine] Spawning vd_helper: %@ %d %d %d hidpi=%d", helper, width, height, fps, hidpi);
 
   // Set up pipe for reading displayID from child's stdout
   int pipefd[2];
@@ -109,6 +110,7 @@ uint32_t virtual_display_create(int width, int height, int fps) {
     widthStr,
     heightStr,
     fpsStr,
+    hidpi ? "hidpi" : "native",
     NULL
   };
 
@@ -173,6 +175,7 @@ uint32_t virtual_display_create(int width, int height, int fps) {
   vd_width = width;
   vd_height = height;
   vd_fps = fps;
+  vd_hidpi = hidpi;
 
   NSLog(@"[Sunshine] Virtual display %u created via vd_helper (pid=%d)", displayID, pid);
 

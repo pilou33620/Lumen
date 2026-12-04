@@ -107,6 +107,7 @@ namespace {
     bool quit_running = true;
     bool launch_after = true;
     bool delete_dmg = false;
+    bool reset_permissions = false;
   };
 
   /**
@@ -127,12 +128,12 @@ namespace {
 
     NSAlert *const alert = [[NSAlert alloc] init];
     alert.alertStyle = NSAlertStyleInformational;
-    alert.messageText = has_existing ? [NSString stringWithFormat:@"Update %@", kAppName] : [NSString stringWithFormat:@"Install %@", kAppName];
+    alert.messageText = has_existing ? [NSString stringWithFormat:@"Mettre à jour %@", kAppName] : [NSString stringWithFormat:@"Installer %@", kAppName];
     alert.informativeText = has_existing
-      ? [NSString stringWithFormat:@"%@ already exists in Applications. Select the actions to perform:", kAppBundleName]
-      : [NSString stringWithFormat:@"%@ will be installed to Applications. Select the actions to perform:", kAppBundleName];
-    [alert addButtonWithTitle:@"Install"];
-    [alert addButtonWithTitle:@"Cancel"];
+      ? [NSString stringWithFormat:@"%@ est déjà dans Applications. Choisissez les actions à effectuer :", kAppBundleName]
+      : [NSString stringWithFormat:@"%@ va être installé dans Applications. Choisissez les actions à effectuer :", kAppBundleName];
+    [alert addButtonWithTitle:@"Installer"];
+    [alert addButtonWithTitle:@"Annuler"];
 
     NSStackView *const stack = [[NSStackView alloc] init];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -141,23 +142,34 @@ namespace {
 
     NSButton *replace_cb = nil;
     if (has_existing) {
-      replace_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Replace existing %@ in Applications", kAppBundleName]
+      replace_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Remplacer %@ dans Applications", kAppBundleName]
                                         target:nil
                                         action:nil];
       replace_cb.state = NSControlStateValueOn;
       [stack addArrangedSubview:replace_cb];
     }
 
+    // An ad-hoc signed build is a new identity to macOS, so permissions granted to the previous
+    // build show as on but no longer apply; resetting them lets the app ask again cleanly.
+    NSButton *reset_cb = nil;
+    if (has_existing) {
+      reset_cb = [NSButton checkboxWithTitle:@"Réinitialiser les autorisations (Enregistrement de l'écran, Accessibilité)"
+                                      target:nil
+                                      action:nil];
+      reset_cb.state = NSControlStateValueOn;
+      [stack addArrangedSubview:reset_cb];
+    }
+
     NSButton *quit_cb = nil;
     if (is_running) {
-      quit_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Quit currently running %@", kAppName]
+      quit_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Quitter %@ en cours d'exécution", kAppName]
                                      target:nil
                                      action:nil];
       quit_cb.state = NSControlStateValueOn;
       [stack addArrangedSubview:quit_cb];
     }
 
-    NSButton *const launch_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Launch %@ after installation", kAppName]
+    NSButton *const launch_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Ouvrir %@ après l'installation", kAppName]
                                                      target:nil
                                                      action:nil];
     launch_cb.state = NSControlStateValueOn;
@@ -165,7 +177,7 @@ namespace {
 
     NSButton *delete_cb = nil;
     if (dmg_name != nil) {
-      delete_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Delete disk image (%@) after ejecting", dmg_name]
+      delete_cb = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"Supprimer l'image disque (%@) après l'éjection", dmg_name]
                                        target:nil
                                        action:nil];
       delete_cb.state = NSControlStateValueOff;
@@ -185,6 +197,7 @@ namespace {
     opts.quit_running = quit_cb ? (quit_cb.state == NSControlStateValueOn) : false;
     opts.launch_after = (launch_cb.state == NSControlStateValueOn);
     opts.delete_dmg = delete_cb ? (delete_cb.state == NSControlStateValueOn) : false;
+    opts.reset_permissions = reset_cb ? (reset_cb.state == NSControlStateValueOn) : false;
     return opts;
   }
 
@@ -238,8 +251,8 @@ namespace {
 
     show_alert(
       NSAlertStyleCritical,
-      [NSString stringWithFormat:@"Could not quit %@", kAppName],
-      [NSString stringWithFormat:@"Please quit %@ manually and run the installer again.", kAppName],
+      [NSString stringWithFormat:@"Impossible de quitter %@", kAppName],
+      [NSString stringWithFormat:@"Quittez %@ manuellement puis relancez l'installeur.", kAppName],
       @"OK",
       nil
     );
@@ -265,8 +278,8 @@ namespace {
         if (![fm removeItemAtPath:target_path error:&remove_err]) {
           show_alert(
             NSAlertStyleCritical,
-            @"Installation Failed",
-            [NSString stringWithFormat:@"Could not remove existing %@: %@", kAppBundleName, remove_err.localizedDescription],
+            @"Échec de l'installation",
+            [NSString stringWithFormat:@"Impossible de supprimer %@ existant : %@", kAppBundleName, remove_err.localizedDescription],
             @"OK",
             nil
           );
@@ -298,8 +311,8 @@ namespace {
         // User cancelled the authentication dialog.
         return false;
       }
-      NSString *const msg = err_info[NSAppleScriptErrorMessage] ?: @"Administrator installation failed.";
-      show_alert(NSAlertStyleCritical, @"Installation Failed", msg, @"OK", nil);
+      NSString *const msg = err_info[NSAppleScriptErrorMessage] ?: @"L'installation administrateur a échoué.";
+      show_alert(NSAlertStyleCritical, @"Échec de l'installation", msg, @"OK", nil);
       return false;
     }
     return true;
@@ -402,8 +415,8 @@ namespace {
     }
     show_alert(
       NSAlertStyleWarning,
-      @"Could not delete disk image",
-      [NSString stringWithFormat:@"%@ could not be deleted: %@", [dmg_path lastPathComponent], err.localizedDescription],
+      @"Impossible de supprimer l'image disque",
+      [NSString stringWithFormat:@"%@ n'a pas pu être supprimé : %@", [dmg_path lastPathComponent], err.localizedDescription],
       @"OK",
       nil
     );
@@ -464,8 +477,8 @@ int main(int argc, const char *argv[]) {
     if (![[NSFileManager defaultManager] fileExistsAtPath:source_path]) {
       show_alert(
         NSAlertStyleCritical,
-        [NSString stringWithFormat:@"Cannot find %@", kAppBundleName],
-        [NSString stringWithFormat:@"Please run this installer directly from the %@ disk image.", kAppName],
+        [NSString stringWithFormat:@"%@ introuvable", kAppBundleName],
+        [NSString stringWithFormat:@"Lancez cet installeur directement depuis l'image disque %@.", kAppName],
         @"OK",
         nil
       );
@@ -496,17 +509,25 @@ int main(int argc, const char *argv[]) {
       return 1;
     }
 
-    // 4. Launch Lumax if requested.
+    // 4. Reset the permissions macOS kept for the previous build, so the new one is asked afresh.
+    if (opts.reset_permissions) {
+      NSString *const bundle_id = [NSBundle bundleWithPath:target_path].bundleIdentifier;
+      if (bundle_id.length > 0) {
+        run_task(@"/usr/bin/tccutil", @[@"reset", @"All", bundle_id]);
+      }
+    }
+
+    // 5. Launch Lumax if requested.
     if (opts.launch_after) {
       launch_installed_app(target_path);
     }
 
-    // 5. Delete the .dmg file if requested.
+    // 6. Delete the .dmg file if requested.
     if (dmg_path != nil && opts.delete_dmg) {
       delete_dmg_file(dmg_path);
     }
 
-    // 6. Detach/eject the mounted DMG once this process exits.
+    // 7. Detach/eject the mounted DMG once this process exits.
     schedule_volume_eject(mount_root);
   }
   return 0;

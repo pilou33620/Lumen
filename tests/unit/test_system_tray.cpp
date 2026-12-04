@@ -128,7 +128,7 @@ namespace {
     }
   #endif
 
-    EXPECT_STREQ(tray_data.menu[0].text, "Open Sunshine");
+    EXPECT_STREQ(tray_data.menu[0].text, "Ouvrir l'interface");
     EXPECT_NE(tray_data.menu[0].cb, nullptr);
     EXPECT_STREQ(tray_data.menu[1].text, "-");
     EXPECT_EQ(tray_data.menu[1].cb, nullptr);
@@ -148,7 +148,7 @@ namespace {
     EXPECT_NE(tray_data.menu[2].submenu[4].cb, nullptr);
     EXPECT_EQ(tray_data.menu[2].submenu[5].text, nullptr);
     EXPECT_STREQ(tray_data.menu[3].text, "-");
-    EXPECT_STREQ(tray_data.menu[4].text, "Donate");
+    EXPECT_STREQ(tray_data.menu[4].text, "Faire un don");
     ASSERT_NE(tray_data.menu[4].submenu, nullptr);
     EXPECT_STREQ(tray_data.menu[4].submenu[0].text, "GitHub Sponsors");
     EXPECT_STREQ(tray_data.menu[4].submenu[1].text, "Patreon");
@@ -157,22 +157,22 @@ namespace {
     EXPECT_STREQ(tray_data.menu[5].text, "-");
     EXPECT_STREQ(tray_data.menu[6].text, "Reset Display Device Config");
     EXPECT_NE(tray_data.menu[6].cb, nullptr);
-    EXPECT_STREQ(tray_data.menu[7].text, "Restart");
+    EXPECT_STREQ(tray_data.menu[7].text, "Redémarrer");
     EXPECT_NE(tray_data.menu[7].cb, nullptr);
-    EXPECT_STREQ(tray_data.menu[8].text, "Quit");
+    EXPECT_STREQ(tray_data.menu[8].text, "Quitter");
     EXPECT_NE(tray_data.menu[8].cb, nullptr);
     EXPECT_EQ(tray_data.menu[9].text, nullptr);
   #else
-    EXPECT_STREQ(tray_data.menu[2].text, "Donate");
+    EXPECT_STREQ(tray_data.menu[2].text, "Faire un don");
     ASSERT_NE(tray_data.menu[2].submenu, nullptr);
     EXPECT_STREQ(tray_data.menu[2].submenu[0].text, "GitHub Sponsors");
     EXPECT_STREQ(tray_data.menu[2].submenu[1].text, "Patreon");
     EXPECT_STREQ(tray_data.menu[2].submenu[2].text, "PayPal");
     EXPECT_EQ(tray_data.menu[2].submenu[3].text, nullptr);
     EXPECT_STREQ(tray_data.menu[3].text, "-");
-    EXPECT_STREQ(tray_data.menu[4].text, "Restart");
+    EXPECT_STREQ(tray_data.menu[4].text, "Redémarrer");
     EXPECT_NE(tray_data.menu[4].cb, nullptr);
-    EXPECT_STREQ(tray_data.menu[5].text, "Quit");
+    EXPECT_STREQ(tray_data.menu[5].text, "Quitter");
     EXPECT_NE(tray_data.menu[5].cb, nullptr);
     EXPECT_EQ(tray_data.menu[6].text, nullptr);
   #endif
@@ -223,16 +223,16 @@ namespace {
     verify_state(0, PROJECT_NAME, nullptr, nullptr, std::nullopt, false);
 
     system_tray::update_tray_playing("Moonlight");
-    verify_state(2, "Streaming started for Moonlight", "Stream Started", "Streaming started for Moonlight", 2, false);
+    verify_state(2, "Streaming démarré pour Moonlight", "Streaming démarré", "Streaming démarré pour Moonlight", 2, false);
 
     system_tray::update_tray_pausing("Moonlight");
-    verify_state(3, "Streaming paused for Moonlight", "Stream Paused", "Streaming paused for Moonlight", 3, false);
+    verify_state(3, "Streaming en pause pour Moonlight", "Streaming en pause", "Streaming en pause pour Moonlight", 3, false);
 
     system_tray::update_tray_stopped("Moonlight");
-    verify_state(0, PROJECT_NAME, "Application Stopped", "Application Moonlight successfully stopped", 0, false);
+    verify_state(0, PROJECT_NAME, "Application arrêtée", "Application Moonlight arrêtée", 0, false);
 
     system_tray::update_tray_require_pin();
-    verify_state(0, PROJECT_NAME, "Incoming Pairing Request", "Click here to complete the pairing process", 1, true);
+    verify_state(0, PROJECT_NAME, "Demande d'appairage", "Cliquez ici pour terminer l'appairage", 1, true);
   }
   #endif
 }  // namespace
@@ -653,16 +653,16 @@ TEST_F(SystemTrayVisualTest, CapturesIconTooltipNotificationsAndMenu) {
 
   dismissNativeNotifications();
   system_tray::update_tray_playing("Moonlight");
-  verify_state(2, "Streaming started for Moonlight", "Stream Started", "Streaming started for Moonlight", 2, false);
+  verify_state(2, "Streaming démarré pour Moonlight", "Streaming démarré", "Streaming démarré pour Moonlight", 2, false);
   capture_notification("sunshine_tray_streaming");
   system_tray::update_tray_pausing("Moonlight");
-  verify_state(3, "Streaming paused for Moonlight", "Stream Paused", "Streaming paused for Moonlight", 3, false);
+  verify_state(3, "Streaming en pause pour Moonlight", "Streaming en pause", "Streaming en pause pour Moonlight", 3, false);
   capture_notification("sunshine_tray_paused");
   system_tray::update_tray_stopped("Moonlight");
-  verify_state(0, PROJECT_NAME, "Application Stopped", "Application Moonlight successfully stopped", 0, false);
+  verify_state(0, PROJECT_NAME, "Application arrêtée", "Application Moonlight arrêtée", 0, false);
   capture_notification("sunshine_tray_stopped");
   system_tray::update_tray_require_pin();
-  verify_state(0, PROJECT_NAME, "Incoming Pairing Request", "Click here to complete the pairing process", 1, true);
+  verify_state(0, PROJECT_NAME, "Demande d'appairage", "Cliquez ici pour terminer l'appairage", 1, true);
   capture_notification("sunshine_tray_pairing_request");
 
   int menu_position_result = -1;

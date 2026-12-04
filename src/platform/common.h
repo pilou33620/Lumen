@@ -1365,9 +1365,10 @@ namespace platf {
    * @param width Display width in pixels.
    * @param height Display height in pixels.
    * @param fps Refresh rate in Hz.
+   * @param hidpi Keep the HiDPI (Retina 2x) mode instead of switching to native 1x.
    * @return The display ID of the created display, or 0 on failure.
    */
-  std::uint32_t virtual_display_create(int width, int height, int fps);
+  std::uint32_t virtual_display_create(int width, int height, int fps, bool hidpi);
 
   /**
    * @brief Destroy the currently active virtual display.

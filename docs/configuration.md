@@ -1528,6 +1528,69 @@ supported on the current platform.
     </tr>
 </table>
 
+### virtual_display_resolution
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">On macOS, a fixed WIDTHxHEIGHT resolution for the virtual display. Empty uses the resolution requested by the client.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_resolution = 3840x2160
+            @endcode</td>
+    </tr>
+</table>
+
+### virtual_display_fps
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">On macOS, the refresh rate of the virtual display in Hz. 0 uses the frame rate requested by the client.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            0
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_fps = 120
+            @endcode</td>
+    </tr>
+</table>
+
+### virtual_display_hidpi
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">On macOS, keep the virtual display in a HiDPI (Retina 2x) mode instead of native 1x, so the desktop stays readable at high resolutions.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_hidpi = enabled
+            @endcode</td>
+    </tr>
+</table>
+
 ### show_cursor
 
 <table>

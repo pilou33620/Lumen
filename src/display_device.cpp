@@ -8,6 +8,7 @@
 // standard includes
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <mutex>
 #include <regex>
 #include <string_view>
@@ -862,12 +863,22 @@ namespace display_device {
   void create_virtual_display([[maybe_unused]] const config::video_t &video_config, [[maybe_unused]] const rtsp_stream::launch_session_t &session) {
 #ifdef __APPLE__
     if (video_config.virtual_display == "enabled" && session.width > 0 && session.height > 0 && session.fps > 0) {
-      auto vd_id = platf::virtual_display_create(session.width, session.height, session.fps);
+      int width = session.width;
+      int height = session.height;
+      if (int w = 0, h = 0; std::sscanf(video_config.virtual_display_resolution.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+        width = w;
+        height = h;
+      } else if (!video_config.virtual_display_resolution.empty()) {
+        BOOST_LOG(warning) << "Ignoring invalid virtual_display_resolution: " << video_config.virtual_display_resolution;
+      }
+      const int fps = video_config.virtual_display_fps > 0 ? video_config.virtual_display_fps : session.fps;
+      const bool hidpi = video_config.virtual_display_hidpi;
+      auto vd_id = platf::virtual_display_create(width, height, fps, hidpi);
       if (vd_id != 0) {
         if (platf::virtual_display_was_reused()) {
-          BOOST_LOG(info) << "Reusing persistent virtual display " << vd_id << " (" << session.width << "x" << session.height << "@" << session.fps << "Hz)";
+          BOOST_LOG(info) << "Reusing persistent virtual display " << vd_id << " (" << width << "x" << height << "@" << fps << "Hz" << (hidpi ? ", HiDPI" : "") << ")";
         } else {
-          BOOST_LOG(info) << "Created virtual display " << vd_id << " (" << session.width << "x" << session.height << "@" << session.fps << "Hz)";
+          BOOST_LOG(info) << "Created virtual display " << vd_id << " (" << width << "x" << height << "@" << fps << "Hz" << (hidpi ? ", HiDPI" : "") << ")";
           // Give the window server time to register the display before capture
           std::this_thread::sleep_for(5s);
         }

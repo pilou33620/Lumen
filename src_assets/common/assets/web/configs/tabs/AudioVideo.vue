@@ -92,6 +92,25 @@ const config = ref(props.config)
               v-model="config.virtual_display"
               default="true"
     ></Checkbox>
+    <div v-if="platform === 'macos' && config.virtual_display !== 'disabled'" class="mb-3 ms-4">
+      <div class="mb-3">
+        <label for="virtual_display_resolution" class="form-label">{{ $t('config.virtual_display_resolution') }}</label>
+        <input type="text" class="form-control" id="virtual_display_resolution" placeholder="2560x1440"
+               v-model="config.virtual_display_resolution" />
+        <div class="form-text">{{ $t('config.virtual_display_resolution_desc') }}</div>
+      </div>
+      <div class="mb-3">
+        <label for="virtual_display_fps" class="form-label">{{ $t('config.virtual_display_fps') }}</label>
+        <input type="number" class="form-control" id="virtual_display_fps" placeholder="0" min="0" max="1000"
+               v-model="config.virtual_display_fps" />
+        <div class="form-text">{{ $t('config.virtual_display_fps_desc') }}</div>
+      </div>
+      <Checkbox id="virtual_display_hidpi"
+                locale-prefix="config"
+                v-model="config.virtual_display_hidpi"
+                default="false"
+      ></Checkbox>
+    </div>
     <Checkbox v-if="platform === 'macos'"
               class="mb-3"
               id="show_cursor"

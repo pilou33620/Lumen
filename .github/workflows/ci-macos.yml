@@ -150,6 +150,7 @@ jobs:
           echo "::remove-matcher owner=gcc::"
 
       - name: Package DMG
+        id: package
         env:
           APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
           MATRIX_NAME: ${{ matrix.name }}
@@ -237,6 +238,7 @@ jobs:
 
       - name: Set artifact prefix
         id: artifact_prefix
+        if: always()
         env:
           INPUTS_PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
@@ -247,6 +249,8 @@ jobs:
           fi
 
       - name: Upload Artifacts
+        # fork build: keep the DMG available even when a unit test fails
+        if: always() && steps.package.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: ${{ steps.artifact_prefix.outputs.prefix }}-${{ matrix.name }}

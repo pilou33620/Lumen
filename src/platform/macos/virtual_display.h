@@ -16,9 +16,10 @@ extern "C" {
  * @param width Display width in pixels.
  * @param height Display height in pixels.
  * @param fps Refresh rate in Hz.
+ * @param hidpi Keep the HiDPI (Retina 2x) mode instead of switching to native 1x.
  * @return The CGDirectDisplayID of the display, or 0 on failure.
  */
-uint32_t virtual_display_create(int width, int height, int fps);
+uint32_t virtual_display_create(int width, int height, int fps, bool hidpi);
 
 /**
  * @brief Restore the original main display while keeping the virtual display alive for reuse.
