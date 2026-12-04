@@ -84,11 +84,11 @@
           <div class="card-body d-flex flex-column">
             <h5 class="card-title mb-3">{{ app.name }}</h5>
             <div class="mt-auto d-flex gap-2">
-              <button class="btn btn-sm btn-primary flex-fill" @click="editApp(index)">
+              <button class="btn btn-sm btn-secondary flex-fill justify-content-center" @click="editApp(index)">
                 <edit :size="16" class="icon"></edit>
                 {{ $t('apps.edit') }}
               </button>
-              <button class="btn btn-sm btn-danger" @click="showDeleteModal(index)">
+              <button class="btn btn-sm btn-secondary text-danger" @click="showDeleteModal(index)">
                 <trash-2 :size="16" class="icon"></trash-2>
               </button>
             </div>

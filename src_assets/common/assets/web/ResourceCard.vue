@@ -2,16 +2,16 @@
     <div class="card">
         <div class="card-body">
             <h2>{{ $t('resource_card.resources') }}</h2>
-            <div class="d-flex flex-wrap gap-2 mt-4">
-                <a class="btn btn-success" href="https://app.lizardbyte.dev" target="_blank">
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <a class="btn btn-secondary" href="https://app.lizardbyte.dev" target="_blank">
                   <Globe :size="18" class="icon"></Globe>
                   {{ $t('resource_card.lizardbyte_website') }}
                 </a>
-                <a class="btn btn-info" :href="documentationUrl" target="_blank">
+                <a class="btn btn-secondary" :href="documentationUrl" target="_blank">
                   <BookOpen :size="18" class="icon"></BookOpen>
                   {{ $t('resource_card.documentation') }}
                 </a>
-                <a class="btn btn-primary" href="https://app.lizardbyte.dev/discord" target="_blank">
+                <a class="btn btn-secondary" href="https://app.lizardbyte.dev/discord" target="_blank">
                   <SimpleIcon icon="Discord" :size="18" class="icon"></SimpleIcon>
                   Discord
                 </a>
@@ -27,13 +27,13 @@
         <div class="card-body">
             <h2>{{ $t('resource_card.legal') }}</h2>
             <p>{{ $t('resource_card.legal_desc') }}</p>
-            <div class="d-flex flex-wrap gap-2 mt-4">
-                <a class="btn btn-danger" href="https://github.com/LizardByte/Sunshine/blob/master/LICENSE"
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <a class="btn btn-secondary" href="https://github.com/LizardByte/Sunshine/blob/master/LICENSE"
                     target="_blank">
                   <FileText :size="18" class="icon"></FileText>
                   {{ $t('resource_card.license') }}
                 </a>
-                <a class="btn btn-danger" href="https://github.com/LizardByte/Sunshine/blob/master/NOTICE"
+                <a class="btn btn-secondary" href="https://github.com/LizardByte/Sunshine/blob/master/NOTICE"
                     target="_blank">
                   <AlertCircle :size="18" class="icon"></AlertCircle>
                   {{ $t('resource_card.third_party_notice') }}

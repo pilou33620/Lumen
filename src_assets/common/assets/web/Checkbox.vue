@@ -105,7 +105,7 @@ const defValue = parsedDefaultPropValue ? "_common.enabled_def_cbox" : "_common.
 </script>
 
 <template>
-  <div :class="extendedClassStr">
+  <div class="form-switch" :class="extendedClassStr">
     <label :for="props.id" :class="`form-check-label${showDesc ? ' mb-2' : ''}`">
       {{ $t(labelField) }}
       <div class="mt-0 form-text" v-if="showDefValue">
