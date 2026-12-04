@@ -561,7 +561,11 @@ namespace platf {
     }
   }
 
-  void restart() {
+  /**
+   * @brief Fork a detached helper that starts Lumen again once this process has exited.
+   * @return True in this process when the helper was started; the helper itself never returns.
+   */
+  static bool spawn_relauncher() {
     const uid_t uid = getuid();
     const pid_t parent_pid = getpid();
     const char *home = getenv("HOME");
@@ -604,13 +608,11 @@ namespace platf {
     const pid_t pid = fork();
     if (pid < 0) {
       BOOST_LOG(fatal) << "fork() failed: "sv << errno;
-      return;
+      return false;
     }
 
     if (pid > 0) {
-      // Parent - initiate graceful shutdown
-      lifetime::exit_sunshine(0, true);
-      return;
+      return true;
     }
 
     // Child - detach from parent's process group and ignore termination signals
@@ -654,6 +656,18 @@ namespace platf {
     }
 
     _exit(0);
+  }
+
+  void restart() {
+    if (spawn_relauncher()) {
+      lifetime::exit_sunshine(0, true);
+    }
+  }
+
+  void relaunch_after_hang() {
+    if (spawn_relauncher()) {
+      BOOST_LOG(fatal) << "Lumen will start again in a few seconds"sv;
+    }
   }
 
   /**

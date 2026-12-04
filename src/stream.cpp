@@ -4,6 +4,7 @@
  */
 
 // standard includes
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
@@ -2217,8 +2218,15 @@ namespace stream {
       // The alternative is that Sunshine can never start another session until it's manually restarted.
       auto task = []() {
         BOOST_LOG(fatal) << "Hang detected! Session failed to terminate in 10 seconds."sv;
+#ifdef __APPLE__
+        // An app bundle has no service manager to restart it, so the host would stay unreachable.
+        platf::relaunch_after_hang();
+        logging::log_flush();
+        std::_Exit(1);
+#else
         logging::log_flush();
         lifetime::debug_trap();
+#endif
       };
       auto force_kill = task_pool.pushDelayed(task, 10s).task_id;
       auto fg = util::fail_guard([&force_kill]() {
@@ -2226,14 +2234,14 @@ namespace stream {
         task_pool.cancel(force_kill);
       });
 
-      BOOST_LOG(debug) << "Waiting for video to end..."sv;
+      BOOST_LOG(info) << "Waiting for video to end..."sv;
       session.videoThread.join();
-      BOOST_LOG(debug) << "Waiting for audio to end..."sv;
+      BOOST_LOG(info) << "Waiting for audio to end..."sv;
       session.audioThread.join();
-      BOOST_LOG(debug) << "Waiting for control to end..."sv;
+      BOOST_LOG(info) << "Waiting for control to end..."sv;
       session.controlEnd.view();
       // Reset input on session stop to avoid stuck repeated keys
-      BOOST_LOG(debug) << "Resetting Input..."sv;
+      BOOST_LOG(info) << "Resetting Input..."sv;
       input::reset(session.input);
 
       // If this is the last session, invoke the platform callbacks

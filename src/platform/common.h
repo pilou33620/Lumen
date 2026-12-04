@@ -983,6 +983,13 @@ namespace platf {
    */
   void restart();
 
+#ifdef __APPLE__
+  /**
+   * @brief Arrange for Lumen to start again after this process dies, for a hung session teardown.
+   */
+  void relaunch_after_hang();
+#endif
+
   /**
    * @brief Quit the Sunshine process and clean up platform service state if applicable.
    */
