@@ -153,7 +153,7 @@ namespace {
     // build show as on but no longer apply; resetting them lets the app ask again cleanly.
     NSButton *reset_cb = nil;
     if (has_existing) {
-      reset_cb = [NSButton checkboxWithTitle:@"Réinitialiser les autorisations (Enregistrement de l'écran, Accessibilité)"
+      reset_cb = [NSButton checkboxWithTitle:@"Réinitialiser toutes les autorisations macOS de Lumax"
                                       target:nil
                                       action:nil];
       reset_cb.state = NSControlStateValueOn;

@@ -865,11 +865,14 @@ namespace display_device {
     if (video_config.virtual_display == "enabled" && session.width > 0 && session.height > 0 && session.fps > 0) {
       int width = session.width;
       int height = session.height;
-      if (int w = 0, h = 0; std::sscanf(video_config.virtual_display_resolution.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+      const auto &resolution = video_config.virtual_display_resolution;
+      constexpr int max_side = 8192;  // CGVirtualDisplay refuses larger modes
+      if (int w = 0, h = 0, used = 0; std::sscanf(resolution.c_str(), "%dx%d%n", &w, &h, &used) == 2 && used == static_cast<int>(resolution.size()) &&
+                                     w > 0 && h > 0 && w <= max_side && h <= max_side) {
         width = w;
         height = h;
-      } else if (!video_config.virtual_display_resolution.empty()) {
-        BOOST_LOG(warning) << "Ignoring invalid virtual_display_resolution: " << video_config.virtual_display_resolution;
+      } else if (!resolution.empty()) {
+        BOOST_LOG(warning) << "Ignoring invalid virtual_display_resolution (expected WIDTHxHEIGHT): " << resolution;
       }
       const int fps = video_config.virtual_display_fps > 0 ? video_config.virtual_display_fps : session.fps;
       const bool hidpi = video_config.virtual_display_hidpi;

@@ -352,7 +352,9 @@ namespace platf {
         // Our own tray teardown, not System Settings: let Qt answer it, which stops its event loop.
         if (qt_should_terminate != nullptr) {
           using should_terminate_fn = NSApplicationTerminateReply (*)(id, SEL, NSApplication *);
-          return reinterpret_cast<should_terminate_fn>(qt_should_terminate)(self_, @selector(applicationShouldTerminate:), app);
+          const auto reply = reinterpret_cast<should_terminate_fn>(qt_should_terminate)(self_, @selector(applicationShouldTerminate:), app);
+          // Qt says Now when no event loop runs; we are already shutting down, so never let AppKit exit() here
+          return reply == NSTerminateNow ? NSTerminateCancel : reply;
         }
         return NSTerminateCancel;
       }
@@ -410,7 +412,14 @@ namespace platf {
 
       if (implemented_here) {
         qt_should_terminate = method_setImplementation(class_getInstanceMethod(delegate_class, terminate), handler);
-      } else if (!class_addMethod(delegate_class, terminate, handler, "@@:@")) {
+      } else {
+        // An inherited handler still has to run during our own teardown; without one there is nothing to call
+        Class super_class = class_getSuperclass(delegate_class);
+        if (super_class != Nil && class_respondsToSelector(super_class, terminate)) {
+          qt_should_terminate = class_getMethodImplementation(super_class, terminate);
+        }
+      }
+      if (!implemented_here && !class_addMethod(delegate_class, terminate, handler, "@@:@")) {
         BOOST_LOG(warning) << "Could not take over the quit request on the application delegate"sv;
         return;
       }

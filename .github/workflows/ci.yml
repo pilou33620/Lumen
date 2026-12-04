@@ -232,7 +232,7 @@ jobs:
             coverage: true
           - name: macOS-arm64
             coverage: true
-          - name: macOS-x86_64
+          - name: macOS-arm64-b  # fork build: second arm64 entry instead of x86_64
             coverage: true
           - name: Homebrew-macos-15
             coverage: true

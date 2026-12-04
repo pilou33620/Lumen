@@ -152,8 +152,8 @@ jobs:
 
       - name: Configure
         env:
-          # fork build: ad-hoc sign when no Developer ID is configured
-          APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY || '-' }}
+          # fork build: ad-hoc sign unless releasing, the only case that imports the Developer ID certificate
+          APPLE_CODESIGN_IDENTITY: ${{ inputs.publish_release == 'true' && secrets.APPLE_CODESIGN_IDENTITY || '-' }}
         run: |
           mkdir -p build
           ffmpeg_args=()
@@ -190,9 +190,9 @@ jobs:
       - name: Package DMG
         id: package
         env:
-          APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
+          APPLE_CODESIGN_IDENTITY: ${{ inputs.publish_release == 'true' && secrets.APPLE_CODESIGN_IDENTITY || '-' }}
           MATRIX_NAME: ${{ matrix.name }}
-          SHOULD_SIGN: 'true'  # fork build: always sign, ad-hoc without secrets
+          SHOULD_SIGN: 'true'  # fork build: always sign, ad-hoc unless releasing
         run: |
           # build DMG and sign everything (see cmake/packaging/macos.cmake)
           # cpack can rarely fail with "hdiutil: create failed - Resource busy"
@@ -210,7 +210,8 @@ jobs:
 
       - name: Submit for notarization
         id: notarize_submit
-        if: inputs.publish_release == 'true'
+        # fork build: the -b entry is a capacity fallback with the same arch, notarize the main DMG only
+        if: inputs.publish_release == 'true' && matrix.name == 'macOS-arm64'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -307,12 +308,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: "macos-14"
+          - os: "macos-26"  # fork build: macos-14 is retired and there is no x86_64 DMG
             name: "macOS-arm64"
             arch: "arm64"
-          - os: "macos-15-intel"
-            name: "macOS-x86_64"
-            arch: "x86_64"
     steps:
       - name: Install Apple certificate
         uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466  # v7.0.0

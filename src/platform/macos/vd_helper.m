@@ -93,12 +93,6 @@ static BOOL checkDisplayInList(uint32_t targetID, uint32_t *outCount) {
 }
 
 /**
- * @brief Position the virtual display at origin (0, 0) so macOS makes it the main display.
- *
- * @param virtualID CoreGraphics display ID of the virtual display.
- * @param virtualWidth Width of the virtual display used to offset the previous main display.
- */
-/**
  * @brief Width of the virtual display in global display coordinates (points, not pixels).
  *
  * In HiDPI mode a 3840 pixel wide display is 1920 points wide, and display origins are in points.
@@ -112,6 +106,12 @@ static int32_t displayWidthInPoints(CGDirectDisplayID virtualID, int fallbackWid
   return w > 0 ? (int32_t)w : (int32_t)fallbackWidth;
 }
 
+/**
+ * @brief Position the virtual display at origin (0, 0) so macOS makes it the main display.
+ *
+ * @param virtualID CoreGraphics display ID of the virtual display.
+ * @param virtualWidth Width of the virtual display used to offset the previous main display.
+ */
 static void makeVirtualDisplayMain(CGDirectDisplayID virtualID, int virtualWidth) {
   CGDirectDisplayID prevMain = CGMainDisplayID();
   if (prevMain == virtualID) {
@@ -422,7 +422,8 @@ int main(int argc, const char *argv[]) {
         CGDirectDisplayID prevMain = CGMainDisplayID();
         SLSConfigureDisplayOrigin(cgConfig, resultID, 0, 0);
         if (prevMain != 0 && prevMain != resultID) {
-          SLSConfigureDisplayOrigin(cgConfig, prevMain, displayWidthInPoints(resultID, width), 0);
+          // Native mode (step 3) makes the display `width` points wide; only HiDPI keeps the current bounds
+          SLSConfigureDisplayOrigin(cgConfig, prevMain, keepHiDPI ? displayWidthInPoints(resultID, width) : width, 0);
         }
         CGError completeErr = SLSCompleteDisplayConfiguration(cgConfig, kCGConfigureForSession, 0);
         fprintf(stderr, "[vd_helper] SLSCompleteDisplayConfiguration: %d\n", completeErr);
@@ -521,7 +522,7 @@ int main(int argc, const char *argv[]) {
 
     // Keep alive via CFRunLoop and handle main-display switch signals
     while (!shouldExit) {
-      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);  // signal flags are polled, the parent waits 250ms
       // Reparented to launchd: the host crashed or was killed, so release the display instead of
       // leaving it as the main display and getting a second one at the next start.
       if (getppid() == 1) {

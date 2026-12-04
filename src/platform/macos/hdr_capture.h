@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -266,15 +268,17 @@ namespace platf::macos_hdr {
       return fallback;
     }
 
-    // strtod, not std::from_chars: the libc++ of Xcode 16 has no floating-point from_chars (main sets the "C" locale).
-    // Plain decimal only: strtod would also take hex, inf, nan and leading spaces.
+    // Not std::from_chars: the libc++ of Xcode 16 has no floating-point from_chars. A classic-locale
+    // stream instead of strtod, because Qt's QCoreApplication switches LC_NUMERIC to the user's locale.
+    // Plain decimal only, so hex, inf, nan and spaces are rejected up front.
     const std::string_view text {value};
-    if (text.find_first_not_of("0123456789.eE+-") != std::string_view::npos) {
+    if (text.empty() || text.find_first_not_of("0123456789.eE+-") != std::string_view::npos) {
       return fallback;
     }
-    char *end = nullptr;
-    const double parsed = std::strtod(value, &end);
-    if (end == value || *end != '\0' || !std::isfinite(parsed) || parsed < 0.0) {
+    std::istringstream stream {std::string {text}};
+    stream.imbue(std::locale::classic());
+    double parsed = fallback;
+    if (!(stream >> parsed) || stream.peek() != std::char_traits<char>::eof() || !std::isfinite(parsed) || parsed < 0.0) {
       return fallback;
     }
     return parsed;
