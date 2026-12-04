@@ -11,10 +11,10 @@
 #pragma once
 
 // standard includes
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 
 namespace platf::macos_hdr {
@@ -266,10 +266,10 @@ namespace platf::macos_hdr {
       return fallback;
     }
 
-    const std::string_view text {value};
-    double parsed = fallback;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
-    if (result.ec != std::errc {} || result.ptr != text.data() + text.size() || !std::isfinite(parsed) || parsed < 0.0) {
+    // strtod, not std::from_chars: the libc++ of Xcode 16 has no floating-point from_chars (main sets the "C" locale)
+    char *end = nullptr;
+    const double parsed = std::strtod(value, &end);
+    if (end == value || *end != '\0' || !std::isfinite(parsed) || parsed < 0.0) {
       return fallback;
     }
     return parsed;

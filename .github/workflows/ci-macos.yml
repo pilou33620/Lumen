@@ -96,6 +96,11 @@ jobs:
             opus \
             qtbase \
             qtsvg
+          # the runner image links a newer OpenSSL into the Homebrew prefix; its headers would shadow openssl@3
+          # while we link openssl@3, so unlink every other openssl formula
+          for f in $(brew list --formula | grep -E '^openssl(@|$)' | grep -vx 'openssl@3'); do
+            brew unlink "${f}" || true
+          done
 
       - name: Configure macOS screen recording
         uses: LizardByte/tray/.github/actions/configure-macos-screen-recording@master
