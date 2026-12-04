@@ -1346,6 +1346,9 @@ namespace nvhttp {
 
       if (revert_display_configuration) {
         display_device::revert_configuration();
+#ifdef __APPLE__
+        platf::streaming_will_stop();  // release the virtual display created for this failed launch
+#endif
       }
     });
 
@@ -1386,6 +1389,9 @@ namespace nvhttp {
       // change the active displays.
       display_device::configure_display(config::video, *launch_session);
 
+      // Create the virtual display first (macOS): a headless host has nothing else to probe with.
+      display_device::create_virtual_display(config::video, *launch_session);
+
       // Probe encoders again before streaming to ensure our chosen
       // encoder matches the active GPU (which could have changed
       // due to hotplugging, driver crash, primary monitor change,
@@ -1397,9 +1403,6 @@ namespace nvhttp {
 
         return;
       }
-
-      // Create virtual display after encoder probing succeeds (macOS)
-      display_device::create_virtual_display(config::video, *launch_session);
     }
 
     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
@@ -1501,6 +1504,9 @@ namespace nvhttp {
       // change the active displays.
       display_device::configure_display(config::video, *launch_session);
 
+      // Create the virtual display first (macOS): a headless host has nothing else to probe with.
+      display_device::create_virtual_display(config::video, *launch_session);
+
       // Probe encoders again before streaming to ensure our chosen
       // encoder matches the active GPU (which could have changed
       // due to hotplugging, driver crash, primary monitor change,
@@ -1512,9 +1518,6 @@ namespace nvhttp {
 
         return;
       }
-
-      // Create virtual display after encoder probing succeeds (macOS)
-      display_device::create_virtual_display(config::video, *launch_session);
     }
 
     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());

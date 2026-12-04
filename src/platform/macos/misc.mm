@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <Foundation/Foundation.h>
 #include <fstream>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 #include <atomic>
 #include <mach-o/dyld.h>
 #include <mutex>
@@ -132,7 +133,19 @@ namespace platf {
     screen_capture_allowed = true;
 
     struct macos_deinit_t: deinit_t {
+      // Idle sleep would take a headless host off the network between sessions; the screen may still sleep.
+      IOPMAssertionID no_idle_sleep = kIOPMNullAssertionID;
+
+      macos_deinit_t() {
+        if (IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep, kIOPMAssertionLevelOn, CFSTR("Lumax: rester joignable pour le streaming"), &no_idle_sleep) != kIOReturnSuccess) {
+          BOOST_LOG(warning) << "Could not prevent idle sleep, the Mac may become unreachable while idle"sv;
+        }
+      }
+
       ~macos_deinit_t() override {
+        if (no_idle_sleep != kIOPMNullAssertionID) {
+          IOPMAssertionRelease(no_idle_sleep);
+        }
         ::virtual_display_destroy();
       }
     };
