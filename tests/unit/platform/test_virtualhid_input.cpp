@@ -926,11 +926,8 @@ TEST_F(VirtualHidDeviceTest, PlatformWrappersForwardToVirtualHidContext) {
   EXPECT_EQ(vigembus_gamepads[1].name, "x360");
   EXPECT_EQ(vigembus_gamepads[2].name, "ds4");
 #endif
-#ifdef __APPLE__
-  EXPECT_EQ(platf::get_capabilities() & platf::platform_caps::controller_touch, 0U);
-#else
+  // every backend, macOS included since libvirtualhid's gamepad broker, supports controller extensions
   EXPECT_NE(platf::get_capabilities() & platf::platform_caps::controller_touch, 0U);
-#endif
 
   platf::free_gamepad(platform_input, 0);
   EXPECT_FALSE(platf::virtualhid::has_gamepad(platform_context, 0));

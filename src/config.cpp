@@ -2012,7 +2012,15 @@ namespace config {
    * @param file_content Raw configuration text to parse and apply.
    */
   void apply_config_for_test(const std::string_view file_content) {
-    apply_config(parse_config(file_content));
+    auto vars = parse_config(file_content);
+    // apply_config copies apps.json into appdata when file_apps is missing; point it at a file the tests own
+    const fs::path apps = fs::path {SUNSHINE_ASSETS_DIR} / "apps.json";
+    if (!fs::exists(apps)) {
+      fs::create_directories(apps.parent_path());
+      std::ofstream {apps} << R"({"apps":[]})";
+    }
+    vars.try_emplace("file_apps", apps.string());
+    apply_config(std::move(vars));
   }
 #endif
 

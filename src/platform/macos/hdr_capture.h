@@ -266,7 +266,12 @@ namespace platf::macos_hdr {
       return fallback;
     }
 
-    // strtod, not std::from_chars: the libc++ of Xcode 16 has no floating-point from_chars (main sets the "C" locale)
+    // strtod, not std::from_chars: the libc++ of Xcode 16 has no floating-point from_chars (main sets the "C" locale).
+    // Plain decimal only: strtod would also take hex, inf, nan and leading spaces.
+    const std::string_view text {value};
+    if (text.find_first_not_of("0123456789.eE+-") != std::string_view::npos) {
+      return fallback;
+    }
     char *end = nullptr;
     const double parsed = std::strtod(value, &end);
     if (end == value || *end != '\0' || !std::isfinite(parsed) || parsed < 0.0) {

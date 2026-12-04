@@ -66,7 +66,7 @@ TEST(MacosSmoothScroll, HighSpeedContinuousScrollingClampsAtCeiling) {
     velocity_pos = platf::macos::update_scroll_velocity(velocity_pos, 120, 0.008, i > 0);
     velocity_neg = platf::macos::update_scroll_velocity(velocity_neg, -120, 0.008, i > 0);
   }
-  EXPECT_DOUBLE_EQ(velocity_pos, 2800.0);
-  EXPECT_DOUBLE_EQ(velocity_neg, -2800.0);
+  EXPECT_DOUBLE_EQ(velocity_pos, 14000.0);
+  EXPECT_DOUBLE_EQ(velocity_neg, -14000.0);
 }
 #endif

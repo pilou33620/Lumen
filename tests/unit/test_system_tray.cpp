@@ -130,8 +130,15 @@ namespace {
 
     EXPECT_STREQ(tray_data.menu[0].text, "Ouvrir l'interface");
     EXPECT_NE(tray_data.menu[0].cb, nullptr);
-    EXPECT_STREQ(tray_data.menu[1].text, "-");
-    EXPECT_EQ(tray_data.menu[1].cb, nullptr);
+  #ifdef __APPLE__
+    EXPECT_STREQ(tray_data.menu[1].text, "Autorisations");
+    EXPECT_NE(tray_data.menu[1].submenu, nullptr);
+    const auto *menu = tray_data.menu + 1;  // the rest of the menu shifts by the permissions entry
+  #else
+    const auto *menu = tray_data.menu;
+  #endif
+    EXPECT_STREQ(menu[1].text, "-");
+    EXPECT_EQ(menu[1].cb, nullptr);
 
   #ifdef _WIN32
     EXPECT_STREQ(tray_data.menu[2].text, "Virtual HID Driver");
@@ -163,18 +170,18 @@ namespace {
     EXPECT_NE(tray_data.menu[8].cb, nullptr);
     EXPECT_EQ(tray_data.menu[9].text, nullptr);
   #else
-    EXPECT_STREQ(tray_data.menu[2].text, "Faire un don");
-    ASSERT_NE(tray_data.menu[2].submenu, nullptr);
-    EXPECT_STREQ(tray_data.menu[2].submenu[0].text, "GitHub Sponsors");
-    EXPECT_STREQ(tray_data.menu[2].submenu[1].text, "Patreon");
-    EXPECT_STREQ(tray_data.menu[2].submenu[2].text, "PayPal");
-    EXPECT_EQ(tray_data.menu[2].submenu[3].text, nullptr);
-    EXPECT_STREQ(tray_data.menu[3].text, "-");
-    EXPECT_STREQ(tray_data.menu[4].text, "Redémarrer");
-    EXPECT_NE(tray_data.menu[4].cb, nullptr);
-    EXPECT_STREQ(tray_data.menu[5].text, "Quitter");
-    EXPECT_NE(tray_data.menu[5].cb, nullptr);
-    EXPECT_EQ(tray_data.menu[6].text, nullptr);
+    EXPECT_STREQ(menu[2].text, "Faire un don");
+    ASSERT_NE(menu[2].submenu, nullptr);
+    EXPECT_STREQ(menu[2].submenu[0].text, "GitHub Sponsors");
+    EXPECT_STREQ(menu[2].submenu[1].text, "Patreon");
+    EXPECT_STREQ(menu[2].submenu[2].text, "PayPal");
+    EXPECT_EQ(menu[2].submenu[3].text, nullptr);
+    EXPECT_STREQ(menu[3].text, "-");
+    EXPECT_STREQ(menu[4].text, "Redémarrer");
+    EXPECT_NE(menu[4].cb, nullptr);
+    EXPECT_STREQ(menu[5].text, "Quitter");
+    EXPECT_NE(menu[5].cb, nullptr);
+    EXPECT_EQ(menu[6].text, nullptr);
   #endif
   }
 
