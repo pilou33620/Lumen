@@ -1,0 +1,15 @@
+# Run as a FetchContent PATCH_COMMAND from the Boost source dir.
+# CMake 4.5+ rejects source_group(TREE) for files outside the tree root, and Boost.Locale (1.89, 1.90)
+# puts include/boost/locale.hpp in the include/boost/locale tree. Drop it there; the next line groups it anyway.
+set(file "libs/locale/CMakeLists.txt")
+file(READ "${file}" content)
+set(anchor "list(FILTER sources_inc EXCLUDE REGEX \"^src/\")")
+set(fix "list(FILTER sources_inc EXCLUDE REGEX \"boost/locale\\\\.hpp$\")")
+string(FIND "${content}" "${fix}" already)
+if(already EQUAL -1)
+    string(FIND "${content}" "${anchor}" found)
+    if(NOT found EQUAL -1)
+        string(REPLACE "${anchor}" "${anchor}\n${fix}" content "${content}")
+        file(WRITE "${file}" "${content}")
+    endif()
+endif()
