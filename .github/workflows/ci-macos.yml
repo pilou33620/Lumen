@@ -233,6 +233,7 @@ jobs:
 
       - name: Test
         id: test
+        timeout-minutes: 20  # the full suite takes a few minutes; a hang must not hold the DMG upload for hours
         working-directory: build/tests
         run: ./test_sunshine --gtest_color=yes --gtest_output=xml:test_results.xml
 

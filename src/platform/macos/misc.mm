@@ -338,6 +338,7 @@ namespace platf {
    */
   namespace {
     std::atomic_bool answering_quit_requests {false};  ///< False while Lumen closes its own tray.
+    IMP qt_should_terminate = nullptr;  ///< Qt's own applicationShouldTerminate:, which also ends its event loop.
 
     /**
      * @brief Answer a quit request from macOS by shutting the process down ourselves.
@@ -348,7 +349,11 @@ namespace platf {
      */
     NSApplicationTerminateReply quit_requested(id self_, NSApplication *app) {
       if (!answering_quit_requests.load()) {
-        // Our own tray teardown, not System Settings: cancel it, as Qt's delegate would have.
+        // Our own tray teardown, not System Settings: let Qt answer it, which stops its event loop.
+        if (qt_should_terminate != nullptr) {
+          using should_terminate_fn = NSApplicationTerminateReply (*)(id, SEL, NSApplication *);
+          return reinterpret_cast<should_terminate_fn>(qt_should_terminate)(self_, @selector(applicationShouldTerminate:), app);
+        }
         return NSTerminateCancel;
       }
 
@@ -404,7 +409,7 @@ namespace platf {
       free(methods);
 
       if (implemented_here) {
-        method_setImplementation(class_getInstanceMethod(delegate_class, terminate), handler);
+        qt_should_terminate = method_setImplementation(class_getInstanceMethod(delegate_class, terminate), handler);
       } else if (!class_addMethod(delegate_class, terminate, handler, "@@:@")) {
         BOOST_LOG(warning) << "Could not take over the quit request on the application delegate"sv;
         return;
