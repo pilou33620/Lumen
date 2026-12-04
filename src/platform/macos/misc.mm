@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <Foundation/Foundation.h>
 #include <fstream>
+#include <atomic>
 #include <mach-o/dyld.h>
 #include <mutex>
 #include <net/if_dl.h>
@@ -336,6 +337,8 @@ namespace platf {
    * the binary directly when running standalone.
    */
   namespace {
+    std::atomic_bool answering_quit_requests {false};  ///< False while Lumen closes its own tray.
+
     /**
      * @brief Answer a quit request from macOS by shutting the process down ourselves.
      *
@@ -344,6 +347,11 @@ namespace platf {
      * @return NSTerminateLater, because we terminate on our own schedule.
      */
     NSApplicationTerminateReply quit_requested(id self_, NSApplication *app) {
+      if (!answering_quit_requests.load()) {
+        // Our own tray teardown, not System Settings: cancel it, as Qt's delegate would have.
+        return NSTerminateCancel;
+      }
+
       BOOST_LOG(info) << "macOS asked Lumen to quit, exiting so it can be relaunched"sv;
 
       // Reply before starting the shutdown: the sender of the request is what decides whether to
@@ -367,6 +375,7 @@ namespace platf {
     // Replacing the delegate outright would take Qt's Dock and menu handling with it, so instead
     // this answers just the one method on the delegate's own class, leaving every other message
     // exactly where Qt put it.
+    answering_quit_requests.store(true);
     static std::once_flag once;
     std::call_once(once, []() {
       id delegate = [NSApp delegate];
@@ -403,6 +412,10 @@ namespace platf {
 
       BOOST_LOG(info) << "Now answering quit requests from macOS on behalf of " << class_getName(delegate_class);
     });
+  }
+
+  void ignore_quit_requests() {
+    answering_quit_requests.store(false);
   }
 
   namespace {

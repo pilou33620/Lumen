@@ -53,6 +53,14 @@ namespace platf {
   void handle_quit_requests();
 
   /**
+   * @brief Stop answering quit requests, before Lumen tears its own tray down.
+   *
+   * Closing the tray makes Qt ask AppKit to terminate; answering that as a System Settings
+   * relaunch would exit the process. The next handle_quit_requests() answers them again.
+   */
+  void ignore_quit_requests();
+
+  /**
    * @brief Check whether macOS has granted screen-capture permission.
    *
    * @return True when Sunshine can capture the screen.

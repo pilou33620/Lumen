@@ -1024,6 +1024,9 @@ namespace system_tray {
     {
       const std::scoped_lock lock(tray_state_mutex());
       if (tray_initialized_state().exchange(false)) {
+  #ifdef __APPLE__
+        platf::ignore_quit_requests();
+  #endif
         tray_exit();
       }
     }
