@@ -9,6 +9,11 @@ on:
       - claude/relaxed-tesla-njs0wt
   workflow_dispatch:
 
+# A newer push makes older queued builds useless, and arm64 runners are scarce.
+concurrency:
+  group: test-macos-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-macos:
     name: macOS
