@@ -55,13 +55,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: "macos-14"
+          - os: "macos-26"  # fork build: Apple Silicon DMG for the Mac mini
             name: "macOS-arm64"
             arch: "arm64"
             build_docs: "ON"
-          - os: "macos-15-intel"
-            name: "macOS-x86_64"
-            arch: "x86_64"
+          # fork build: second arm64 attempt instead of Intel, arm64 runners are rarely assigned
+          - os: "macos-15"
+            name: "macOS-arm64-b"
+            arch: "arm64"
             build_docs: "OFF"
     steps:
       - name: Install Apple certificate
@@ -122,7 +123,8 @@ jobs:
 
       - name: Configure
         env:
-          APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
+          # fork build: ad-hoc sign when no Developer ID is configured
+          APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY || '-' }}
         run: |
           mkdir -p build
           cmake \
@@ -151,7 +153,7 @@ jobs:
         env:
           APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
           MATRIX_NAME: ${{ matrix.name }}
-          SHOULD_SIGN: ${{ inputs.publish_release }}
+          SHOULD_SIGN: 'true'  # fork build: always sign, ad-hoc without secrets
         run: |
           # build DMG and sign everything (see cmake/packaging/macos.cmake)
           # cpack can rarely fail with "hdiutil: create failed - Resource busy"
@@ -165,7 +167,7 @@ jobs:
           fi
 
           mkdir -p artifacts
-          cp "build/cpack_artifacts/Sunshine.dmg" "artifacts/Sunshine-${MATRIX_NAME}.dmg"
+          cp "build/cpack_artifacts/Lumax.dmg" "artifacts/Lumax-${MATRIX_NAME}.dmg"
 
       - name: Submit for notarization
         id: notarize_submit
@@ -180,7 +182,7 @@ jobs:
           # If you don't notarize, users must jump through the "Open Anyway" hoop as well as run
           # `xattr -cr /Applications/Sunshine.app` to remove quarantine.
           if [[ -n "${APPLE_NOTARYTOOL_PASSWORD}" ]]; then
-            submission_id=$(xcrun notarytool submit build/cpack_artifacts/Sunshine.dmg \
+            submission_id=$(xcrun notarytool submit build/cpack_artifacts/Lumax.dmg \
               --apple-id "${APPLE_ID}" \
               --team-id "${APPLE_TEAM_ID}" \
               --password "${APPLE_NOTARYTOOL_PASSWORD}" \
@@ -321,7 +323,7 @@ jobs:
             sleep 30
           done
 
-          xcrun stapler staple -v "artifacts/Sunshine-${MATRIX_NAME}.dmg"
+          xcrun stapler staple -v "artifacts/Lumax-${MATRIX_NAME}.dmg"
 
       - name: Upload stapled artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1

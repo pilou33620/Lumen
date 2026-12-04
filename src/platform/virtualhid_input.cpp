@@ -315,11 +315,9 @@ namespace platf::virtualhid {
         .pressed = !release,
       };
 
-#ifdef _WIN32
       event.uses_normalized_key_code = (static_cast<std::byte>(flags) & static_cast<std::byte>(SS_KBE_FLAG_NON_NORMALIZED)) == std::byte {};
+#ifdef _WIN32
       event.prefer_native_scan_code = config::input.always_send_scancodes;
-#else
-      (void) flags;
 #endif
       return event;
     }

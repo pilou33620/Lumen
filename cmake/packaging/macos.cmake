@@ -75,6 +75,12 @@ qt6_deploy_runtime_dependencies(
             PATTERN ".DS_Store" EXCLUDE
             PATTERN "._*" EXCLUDE)
 
+    # Ad-hoc test builds cannot be timestamped, and the hardened runtime would reject their ad-hoc signed dylibs.
+    set(_codesign_options --timestamp --options=runtime)
+    if(APPLE_CODESIGN_IDENTITY STREQUAL "-")
+        set(_codesign_options "")
+    endif()
+
     # Pull in non-system dylibs for a self-contained .app
     install(CODE "
         set(_app \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${MAC_BUNDLE_PATH}\")
@@ -153,7 +159,7 @@ qt6_deploy_runtime_dependencies(
               foreach(item IN LISTS _sign_items)
                   execute_process(COMMAND /usr/bin/codesign --verbose=2
                       --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${item}\"
-                      --force --timestamp --options=runtime
+                      --force ${_codesign_options}
                       RESULT_VARIABLE rc2
                   )
                   if(NOT rc2 EQUAL 0)
@@ -165,7 +171,7 @@ qt6_deploy_runtime_dependencies(
           # Sign the nested helper before sealing the app bundle.
           execute_process(COMMAND /usr/bin/codesign --verbose=2
               --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${_app}/Contents/MacOS/vd_helper\"
-              --force --timestamp --options=runtime
+              --force ${_codesign_options}
               RESULT_VARIABLE helper_rc
           )
           if(NOT helper_rc EQUAL 0)
@@ -176,7 +182,7 @@ qt6_deploy_runtime_dependencies(
           execute_process(COMMAND /usr/bin/codesign --verbose=2
               --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${_app}\"
               --entitlements \"${APPLE_ENTITLEMENTS_FILE}\"
-              --force --timestamp --options=runtime
+              --force ${_codesign_options}
               RESULT_VARIABLE rc3
           )
           if(NOT rc3 EQUAL 0)
@@ -186,7 +192,7 @@ qt6_deploy_runtime_dependencies(
           # Sign the installer app
           execute_process(COMMAND /usr/bin/codesign --verbose=2
               --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${_installer}\"
-              --force --timestamp --options=runtime
+              --force ${_codesign_options}
               RESULT_VARIABLE installer_sign_rc
           )
           if(NOT installer_sign_rc EQUAL 0)
