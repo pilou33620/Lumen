@@ -39,6 +39,7 @@
 
 // local includes
 #include "misc.h"
+#include "src/config.h"
 #include "src/entry_handler.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -301,7 +302,12 @@ namespace platf {
   }
 
   void streaming_will_stop() {
-    virtual_display_deactivate();
+    if (config::video.virtual_display_persist) {
+      virtual_display_deactivate();
+    } else {
+      // Remove it so windows and the pointer cannot wander onto a display nobody sees.
+      virtual_display_destroy();
+    }
   }
 
   std::uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {

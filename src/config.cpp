@@ -831,6 +831,7 @@ namespace config {
     {},  // virtual_display_resolution
     0,  // virtual_display_fps
     false,  // virtual_display_hidpi
+    true,  // virtual_display_persist
     true,  // show_cursor
 
     0,  // max_bitrate
@@ -1756,6 +1757,7 @@ namespace config {
     string_f(vars, "virtual_display_resolution", video.virtual_display_resolution);
     int_between_f(vars, "virtual_display_fps", video.virtual_display_fps, {0, 1000});
     bool_f(vars, "virtual_display_hidpi", video.virtual_display_hidpi);
+    bool_f(vars, "virtual_display_persist", video.virtual_display_persist);
     bool_f(vars, "show_cursor", video.show_cursor);
 
     generic_f(vars, "dd_configuration_option", video.dd.configuration_option, dd::config_option_from_view);

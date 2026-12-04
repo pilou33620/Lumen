@@ -105,7 +105,7 @@ namespace platf {
             "Enregistrement de l'écran",
             "capture the desktop for the video stream",
             std::string {k_pane_screen_capture},
-            "switch Sunshine/Lumen on in the list",
+            "switch Lumax on in the list",
             [] {
               return platf::is_screen_capture_allowed();
             },
@@ -118,7 +118,7 @@ namespace platf {
             "Accessibilité",
             "post keyboard, mouse and scroll events",
             std::string {k_pane_accessibility},
-            "switch Sunshine/Lumen on in the list",
+            "switch Lumax on in the list",
             [] {
               return AXIsProcessTrusted() != 0;
             },

@@ -110,6 +110,11 @@ const config = ref(props.config)
                 v-model="config.virtual_display_hidpi"
                 default="false"
       ></Checkbox>
+      <Checkbox id="virtual_display_persist"
+                locale-prefix="config"
+                v-model="config.virtual_display_persist"
+                default="true"
+      ></Checkbox>
     </div>
     <Checkbox v-if="platform === 'macos'"
               class="mb-3"

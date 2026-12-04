@@ -1591,6 +1591,27 @@ supported on the current platform.
     </tr>
 </table>
 
+### virtual_display_persist
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">On macOS, keep the virtual display connected as a secondary display between streams so the next connection starts faster. Disable it to remove the virtual display when a stream ends.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_persist = disabled
+            @endcode</td>
+    </tr>
+</table>
+
 ### show_cursor
 
 <table>

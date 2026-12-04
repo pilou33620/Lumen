@@ -271,6 +271,7 @@ namespace config {
     std::string virtual_display_resolution;  ///< "WIDTHxHEIGHT" for the virtual display, empty to follow the client (macOS only).
     int virtual_display_fps;  ///< Virtual display refresh rate in Hz, 0 to follow the client (macOS only).
     bool virtual_display_hidpi;  ///< Use a HiDPI (Retina 2x) mode on the virtual display instead of native 1x (macOS only).
+    bool virtual_display_persist;  ///< Keep the virtual display as a secondary display between streams for faster reconnects (macOS only).
     bool show_cursor;  ///< Whether to show the cursor in the captured stream.
 
     int max_bitrate;  ///< Maximum bitrate ceiling in kbps for bitrate requested from the client.

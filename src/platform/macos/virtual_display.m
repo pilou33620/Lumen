@@ -29,6 +29,22 @@ static int vd_fps = 0;
 static bool vd_hidpi = false;
 static bool vd_reused = false;
 
+// Forget a vd_helper that exited on its own (e.g. macOS removed the display): kill(pid, 0) still
+// succeeds on an unreaped zombie, so the stale display would be reused and capture a black screen.
+// Caller holds vd_mutex.
+static void reap_exited_helper(void) {
+  if (vd_helper_pid > 0 && waitpid(vd_helper_pid, NULL, WNOHANG) != 0) {
+    NSLog(@"[Sunshine] vd_helper (pid=%d, display=%u) exited on its own, forgetting it", vd_helper_pid, vd_display_id);
+    vd_helper_pid = 0;
+    vd_display_id = 0;
+    vd_width = 0;
+    vd_height = 0;
+    vd_fps = 0;
+    vd_hidpi = false;
+    [[NSFileManager defaultManager] removeItemAtPath:@"/tmp/sunshine_vd_id" error:nil];
+  }
+}
+
 // Get the path to the vd_helper binary (same directory as sunshine)
 static NSString *helperPath(void) {
   NSString *mainExe = [[NSBundle mainBundle] executablePath];
@@ -48,6 +64,7 @@ static NSString *helperPath(void) {
 uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
   pthread_mutex_lock(&vd_mutex);
   vd_reused = false;
+  reap_exited_helper();
 
   // Reuse existing persistent vd_helper if alive and parameters match
   if (vd_helper_pid > 0 && vd_display_id != 0 && kill(vd_helper_pid, 0) == 0 &&
@@ -200,6 +217,7 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
 
 void virtual_display_deactivate(void) {
   pthread_mutex_lock(&vd_mutex);
+  reap_exited_helper();
 
   if (vd_helper_pid > 0 && kill(vd_helper_pid, 0) == 0) {
     NSLog(@"[Sunshine] Deactivating virtual display %u (keeping vd_helper pid=%d alive)",
@@ -246,6 +264,7 @@ bool virtual_display_was_reused(void) {
 
 uint32_t virtual_display_get_id(void) {
   pthread_mutex_lock(&vd_mutex);
+  reap_exited_helper();
   uint32_t result = vd_display_id;
   pthread_mutex_unlock(&vd_mutex);
   return result;

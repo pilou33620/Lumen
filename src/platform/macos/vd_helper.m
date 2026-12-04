@@ -69,19 +69,15 @@ static CGVirtualDisplayDescriptor *keepDesc = nil;
 static volatile sig_atomic_t shouldExit = 0;
 static volatile sig_atomic_t pendingMainAction = 0; // 1 = make virtual main, 2 = restore original main
 
+// Only set flags here: dispatch and CoreFoundation calls are not async-signal-safe, and the main
+// loop already polls these flags every 250ms.
 static void handle_signal(int sig) {
   (void)sig;
   shouldExit = 1;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    CFRunLoopStop(CFRunLoopGetMain());
-  });
 }
 
 static void handle_main_signal(int sig) {
   pendingMainAction = (sig == SIGUSR1) ? 1 : 2;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    CFRunLoopStop(CFRunLoopGetMain());
-  });
 }
 
 static BOOL checkDisplayInList(uint32_t targetID, uint32_t *outCount) {
@@ -102,6 +98,20 @@ static BOOL checkDisplayInList(uint32_t targetID, uint32_t *outCount) {
  * @param virtualID CoreGraphics display ID of the virtual display.
  * @param virtualWidth Width of the virtual display used to offset the previous main display.
  */
+/**
+ * @brief Width of the virtual display in global display coordinates (points, not pixels).
+ *
+ * In HiDPI mode a 3840 pixel wide display is 1920 points wide, and display origins are in points.
+ *
+ * @param virtualID The virtual display.
+ * @param fallbackWidth Width to use while the display has no bounds yet.
+ * @return Width in points.
+ */
+static int32_t displayWidthInPoints(CGDirectDisplayID virtualID, int fallbackWidth) {
+  const CGFloat w = CGDisplayBounds(virtualID).size.width;
+  return w > 0 ? (int32_t)w : (int32_t)fallbackWidth;
+}
+
 static void makeVirtualDisplayMain(CGDirectDisplayID virtualID, int virtualWidth) {
   CGDirectDisplayID prevMain = CGMainDisplayID();
   if (prevMain == virtualID) {
@@ -115,7 +125,7 @@ static void makeVirtualDisplayMain(CGDirectDisplayID virtualID, int virtualWidth
   }
   CGConfigureDisplayOrigin(config, virtualID, 0, 0);
   if (prevMain != 0 && prevMain != virtualID) {
-    CGConfigureDisplayOrigin(config, prevMain, (int32_t)virtualWidth, 0);
+    CGConfigureDisplayOrigin(config, prevMain, displayWidthInPoints(virtualID, virtualWidth), 0);
   }
   err = CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
   fprintf(stderr, "[vd_helper] Set virtual display %u as main (prev=%u): %d\n", virtualID, prevMain, err);
@@ -140,7 +150,7 @@ static void restoreOriginalMain(CGDirectDisplayID virtualID, CGDirectDisplayID o
     fprintf(stderr, "[vd_helper] CGBeginDisplayConfiguration for restore failed: %d\n", err);
     return;
   }
-  size_t origWidth = CGDisplayPixelsWide(originalMainID);
+  const int32_t origWidth = (int32_t)CGDisplayBounds(originalMainID).size.width;
   CGConfigureDisplayOrigin(config, originalMainID, 0, 0);
   CGConfigureDisplayOrigin(config, virtualID, (int32_t)origWidth, 0);
   err = CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
@@ -196,7 +206,7 @@ static void forceExtendMode(CGDirectDisplayID virtualID, int virtualWidth) {
     if (config) {
       CGConfigureDisplayOrigin(config, virtualID, 0, 0);
       if (mainDisplay != 0 && mainDisplay != virtualID) {
-        CGConfigureDisplayOrigin(config, mainDisplay, (int32_t)virtualWidth, 0);
+        CGConfigureDisplayOrigin(config, mainDisplay, displayWidthInPoints(virtualID, virtualWidth), 0);
       }
       CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
     }
@@ -330,7 +340,7 @@ int main(int argc, const char *argv[]) {
 
     // Create display directly on main thread
     CGVirtualDisplayDescriptor *desc = [[CGVirtualDisplayDescriptor alloc] init];
-    desc.name = @"Sunshine Virtual Display";
+    desc.name = @"Lumax Virtual Display";
     desc.vendorID = 0xF0F0;
     desc.productID = 0x5678;
     desc.serialNum = arc4random();
@@ -412,7 +422,7 @@ int main(int argc, const char *argv[]) {
         CGDirectDisplayID prevMain = CGMainDisplayID();
         SLSConfigureDisplayOrigin(cgConfig, resultID, 0, 0);
         if (prevMain != 0 && prevMain != resultID) {
-          SLSConfigureDisplayOrigin(cgConfig, prevMain, (int32_t)width, 0);
+          SLSConfigureDisplayOrigin(cgConfig, prevMain, displayWidthInPoints(resultID, width), 0);
         }
         CGError completeErr = SLSCompleteDisplayConfiguration(cgConfig, kCGConfigureForSession, 0);
         fprintf(stderr, "[vd_helper] SLSCompleteDisplayConfiguration: %d\n", completeErr);
@@ -512,6 +522,12 @@ int main(int argc, const char *argv[]) {
     // Keep alive via CFRunLoop and handle main-display switch signals
     while (!shouldExit) {
       CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+      // Reparented to launchd: the host crashed or was killed, so release the display instead of
+      // leaving it as the main display and getting a second one at the next start.
+      if (getppid() == 1) {
+        fprintf(stderr, "[vd_helper] Parent process is gone, exiting\n");
+        break;
+      }
       sig_atomic_t action = pendingMainAction;
       if (action != 0) {
         pendingMainAction = 0;
