@@ -439,12 +439,13 @@ int main(int argc, const char *argv[]) {
       forceExtendMode(resultID, width);
     }
 
-    // Step 3: Switch to native resolution (1x scale) mode.
-    // The display starts as retina 2x (logical=half, pixel=full).
-    // For streaming, we want native 1x (logical=full, pixel=full) to avoid
-    // compositor overhead that causes latency and FPS drops.
-    // With HiDPI requested, stay at retina 2x so the desktop is not tiny on high-resolution clients.
-    if (!keepHiDPI) {
+    // Step 3: Pick the mode whose backing store is exactly the client resolution.
+    // Native 1x (logical=full, pixel=full) avoids compositor overhead that causes latency and FPS drops.
+    // With HiDPI requested, retina 2x (logical=half, pixel=full) so the desktop is not tiny on
+    // high-resolution clients: macOS' own default is not that mode for every aspect ratio (4:3 iPads).
+    {
+      const int wantW = keepHiDPI ? width / 2 : width;
+      const int wantH = keepHiDPI ? height / 2 : height;
       NSDictionary *opts = @{(NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES};
       CFArrayRef allModes = CGDisplayCopyAllDisplayModes(resultID, (CFDictionaryRef)opts);
       if (allModes) {
@@ -456,17 +457,16 @@ int main(int argc, const char *argv[]) {
           size_t lh = CGDisplayModeGetHeight(m);
           size_t pw = CGDisplayModeGetPixelWidth(m);
           size_t ph = CGDisplayModeGetPixelHeight(m);
-          // Find the 1x native mode matching our requested resolution
-          if ((int)lw == width && (int)lh == height && pw == lw && ph == lh) {
+          if ((int)lw == wantW && (int)lh == wantH && (int)pw == width && (int)ph == height) {
             nativeMode = m;
             break;
           }
         }
         if (nativeMode) {
           CGError modeErr = CGDisplaySetDisplayMode(resultID, nativeMode, NULL);
-          fprintf(stderr, "[vd_helper] Switched to native %dx%d (1x scale): %d\n", width, height, modeErr);
+          fprintf(stderr, "[vd_helper] Switched to %dx%d at %dx scale: %d\n", wantW, wantH, keepHiDPI ? 2 : 1, modeErr);
         } else {
-          fprintf(stderr, "[vd_helper] Native %dx%d mode not found, staying at retina 2x\n", width, height);
+          fprintf(stderr, "[vd_helper] %dx%d mode backed by %dx%d not found, keeping the default mode\n", wantW, wantH, width, height);
         }
         CFRelease(allModes);
       }
