@@ -6,6 +6,7 @@
 // system includes
 #import <Cocoa/Cocoa.h>
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <unistd.h>
 
 namespace {
@@ -452,6 +453,23 @@ namespace {
     task.standardError = [NSFileHandle fileHandleWithNullDevice];
     [task launchAndReturnError:nil];
   }
+
+  /**
+   * @brief Path of this bundle before App Translocation moved it, or the path unchanged.
+   * @param path Bundle path as seen by the running process.
+   */
+  NSString *original_bundle_path(NSString *path) {
+    // The SecTranslocate API is private but stable; look it up so a missing symbol only skips this step.
+    using original_path_fn = CFURLRef (*)(CFURLRef, CFErrorRef *);
+    void *const security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY);
+    const auto original_path = security ? reinterpret_cast<original_path_fn>(dlsym(security, "SecTranslocateCreateOriginalPathForURL")) : nullptr;
+    if (!original_path) {
+      return path;
+    }
+    const CFURLRef url = original_path((__bridge CFURLRef)[NSURL fileURLWithPath:path], nullptr);
+    NSString *const original = url ? ((__bridge_transfer NSURL *) url).path : nil;
+    return original.length ? original : path;
+  }
 }  // namespace
 
 /**
@@ -468,21 +486,26 @@ int main(int argc, const char *argv[]) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 
-    NSString *const bundle_path = [[NSBundle mainBundle] bundlePath];
+    // A quarantined DMG makes macOS run this installer from a randomized translocation folder,
+    // so the payload is not next to it: ask Security.framework where it really lives.
+    NSString *const bundle_path = original_bundle_path([[NSBundle mainBundle] bundlePath]);
     NSString *mount_root = [bundle_path stringByDeletingLastPathComponent];
     NSString *source_path = [[mount_root stringByAppendingPathComponent:kPayloadSubdir]
       stringByAppendingPathComponent:kAppBundleName];
 
-    // A quarantined DMG makes macOS run this installer from a randomized translocation folder,
-    // so the payload is not next to it: look for it on the mounted volumes instead.
+    // Last resort: one mounted volume carrying the payload. With several, any of them could be
+    // a look-alike image, so refuse rather than guess which one to install.
     if (![[NSFileManager defaultManager] fileExistsAtPath:source_path]) {
+      NSMutableArray<NSString *> *candidates = [NSMutableArray array];
       for (NSURL *volume in [[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:nil options:NSVolumeEnumerationSkipHiddenVolumes]) {
         NSString *const candidate = [[volume.path stringByAppendingPathComponent:kPayloadSubdir] stringByAppendingPathComponent:kAppBundleName];
         if ([volume.path hasPrefix:@"/Volumes/"] && [[NSFileManager defaultManager] fileExistsAtPath:candidate]) {
-          mount_root = volume.path;
-          source_path = candidate;
-          break;
+          [candidates addObject:volume.path];
         }
+      }
+      if (candidates.count == 1) {
+        mount_root = candidates.firstObject;
+        source_path = [[mount_root stringByAppendingPathComponent:kPayloadSubdir] stringByAppendingPathComponent:kAppBundleName];
       }
     }
     NSString *const target_path = [kApplicationsDir stringByAppendingPathComponent:kAppBundleName];

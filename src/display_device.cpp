@@ -876,6 +876,11 @@ namespace display_device {
       }
       const int fps = video_config.virtual_display_fps > 0 ? video_config.virtual_display_fps : session.fps;
       const bool hidpi = video_config.virtual_display_hidpi;
+      if (hidpi) {
+        // A HiDPI mode is exactly half the pixels; an odd side has no such mode and macOS would fall back to 1x.
+        width &= ~1;
+        height &= ~1;
+      }
       auto vd_id = platf::virtual_display_create(width, height, fps, hidpi);
       if (vd_id != 0) {
         if (platf::virtual_display_was_reused()) {

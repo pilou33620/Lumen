@@ -148,7 +148,7 @@ const effectivePort = computed(() => +config.value?.port ?? defaultMoonlightPort
     <div class="mb-3">
       <label for="lan_encryption_mode" class="form-label">{{ $t('config.lan_encryption_mode') }}</label>
       <select id="lan_encryption_mode" class="form-select" v-model="config.lan_encryption_mode">
-        <option value="0">{{ $t('_common.disabled_def') }}</option>
+        <option value="0">{{ $t('_common.disabled') }}</option>
         <option value="1">{{ $t('config.lan_encryption_mode_1') }}</option>
         <option value="2">{{ $t('config.lan_encryption_mode_2') }}</option>
       </select>
@@ -176,7 +176,7 @@ const effectivePort = computed(() => +config.value?.port ?? defaultMoonlightPort
     <!-- Packet Size Limit -->
     <div class="mb-3">
       <label for="packetsize" class="form-label">{{ $t('config.packetsize') }}</label>
-      <input type="number" min="0" max="65535" class="form-control" id="packetsize" placeholder="0" v-model="config.packetsize" />
+      <input type="number" min="0" max="65535" class="form-control" id="packetsize" placeholder="1024" v-model="config.packetsize" />
       <div class="form-text">{{ $t('config.packetsize_desc') }}</div>
     </div>
 

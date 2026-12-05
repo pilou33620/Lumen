@@ -285,10 +285,10 @@
               "origin_web_ui_allowed": "lan",
               "csrf_allowed_origins": "",
               "external_ip": "",
-              "lan_encryption_mode": 0,
-              "wan_encryption_mode": 1,
+              "lan_encryption_mode": 1,
+              "wan_encryption_mode": 2,
               "ping_timeout": 10000,
-              "packetsize": 0,
+              "packetsize": 1024,
             },
           },
           {
@@ -358,7 +358,6 @@
             id: "vt",
             nameKey: "config.category_videotoolbox_encoder",
             options: {
-              "vt_coder": "auto",
               "vt_software": "auto",
               "vt_realtime": "enabled",
               "vt_low_latency": "enabled",
@@ -457,12 +456,15 @@
             this.tabs = this.tabs.filter((el) => {
               return el.id !== "amd" && el.id !== "nv" && el.id !== "qsv" && el.id !== "vaapi" && el.id !== "vulkan";
             });
+            // Must match the macOS default in config.cpp, or saving would drop a choice equal to the generic default.
+            this.tabs.find((el) => "hevc_mode" in el.options).options.hevc_mode = 2;
           }
 
           // remove values we don't want in the config file
           delete this.config.platform;
           delete this.config.status;
           delete this.config.version;
+          delete this.config.lumen_version;
 
           // TODO: let each tab's Component handle it's own data instead of doing it here
 

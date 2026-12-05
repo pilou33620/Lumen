@@ -93,8 +93,13 @@ API_AVAILABLE(macos(12.3))
         // this queue shows up as end-to-end latency, so the queues match the audio capture thread.
         dispatch_queue_attr_t qos = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, DISPATCH_QUEUE_PRIORITY_HIGH);
-        self.videoQueue = dispatch_queue_create("dev.lizardbyte.sunshine.videoQueue", qos);
-        self.audioQueue = dispatch_queue_create("dev.lizardbyte.sunshine.audioQueue", qos);
+        // This file is built without ARC: the properties retain, so drop the creation reference.
+        dispatch_queue_t videoQueue = dispatch_queue_create("dev.lizardbyte.sunshine.videoQueue", qos);
+        dispatch_queue_t audioQueue = dispatch_queue_create("dev.lizardbyte.sunshine.audioQueue", qos);
+        self.videoQueue = videoQueue;
+        self.audioQueue = audioQueue;
+        dispatch_release(videoQueue);
+        dispatch_release(audioQueue);
 
         // Initialize ScreenCaptureKit
         dispatch_semaphore_t initSemaphore = dispatch_semaphore_create(0);
@@ -111,6 +116,7 @@ API_AVAILABLE(macos(12.3))
         }];
 
         dispatch_semaphore_wait(initSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        dispatch_release(initSemaphore);  // a late completion still holds it through its block
 
         if (!initSuccess) {
             return nil;
@@ -121,6 +127,10 @@ API_AVAILABLE(macos(12.3))
 
 - (void)dealloc {
     [self stopCapture];
+    self.shareableContent = nil;
+    self.hdrColorSpaceName = nil;
+    self.videoQueue = nil;
+    self.audioQueue = nil;
     [super dealloc];
 }
 
@@ -237,6 +247,7 @@ API_AVAILABLE(macos(12.3))
         }];
 
         dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        dispatch_release(sem);
 
         if (success) {
             display = [self findDisplayWithID:displayID];
@@ -260,12 +271,16 @@ API_AVAILABLE(macos(12.3))
                 dispatch_semaphore_signal(stopSem);
             }];
             dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+            dispatch_release(stopSem);
             self.stream = nil;
         }
 
         self.stopping = NO;  // Reset stopping flag for new capture cycle
         self.videoCallback = videoCallback;
         self.audioCallback = audioCallback;
+        // shortcut: the creation reference is kept on purpose (one tiny semaphore per capture start).
+        // display.mm waits on it without retaining it and didStopWithError reads it from another queue,
+        // so releasing it here would let stopCapture free it under them. Fix both before releasing.
         self.captureSignal = dispatch_semaphore_create(0);
 
         SCDisplay *display = [self findDisplayWithIDRetrying:self.displayID];
@@ -336,7 +351,12 @@ API_AVAILABLE(macos(12.3))
 
         // Create and configure the stream
         NSError *error = nil;
-        self.stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
+        // No autorelease pool on the capture thread: release explicitly (the stream keeps what it needs).
+        SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
+        [filter release];
+        [config release];
+        self.stream = stream;
+        [stream release];
 
         if (!self.stream) {
             NSLog(@"[SCCapture] Failed to create SCStream");
@@ -374,6 +394,7 @@ API_AVAILABLE(macos(12.3))
         }];
 
         dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        dispatch_release(startSemaphore);
 
         if (!startSuccess) {
             return nil;
@@ -399,6 +420,7 @@ API_AVAILABLE(macos(12.3))
             }];
 
             dispatch_semaphore_wait(stopSemaphore, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+            dispatch_release(stopSemaphore);
             self.stream = nil;
         }
 
@@ -433,6 +455,7 @@ API_AVAILABLE(macos(12.3))
                 dispatch_semaphore_signal(stopSem);
             }];
             dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+            dispatch_release(stopSem);
             self.stream = nil;
 
             // Restart with same callbacks

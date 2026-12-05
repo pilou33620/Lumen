@@ -103,7 +103,8 @@ jobs:
           done
 
       - name: Configure macOS screen recording
-        uses: LizardByte/tray/.github/actions/configure-macos-screen-recording@master
+        # fork build: the submodule copy is pinned by the checked-out commit, unlike @master
+        uses: ./third-party/tray/.github/actions/configure-macos-screen-recording
 
       - name: Setup Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
@@ -139,8 +140,7 @@ jobs:
 
       - name: Build patched FFmpeg bundle
         if: steps.ffmpeg_cache.outputs.cache-hit != 'true'
-        # without it the build still works, with the stock FFmpeg and a frame_drain warning in the log
-        continue-on-error: true
+        # fork build: required, a DMG on stock FFmpeg would silently add about three frames of latency
         env:
           WORK: ${{ runner.temp }}/lumen-ffmpeg-bundle
         run: |
@@ -158,12 +158,12 @@ jobs:
           mkdir -p build
           ffmpeg_args=()
           ffmpeg_bundle="${RUNNER_TEMP}/lumen-ffmpeg-bundle/bundle/ffmpeg"
-          if [[ -f "${ffmpeg_bundle}/.frame_drain_ok" ]]; then
-            echo "Using patched FFmpeg bundle: ${ffmpeg_bundle}"
-            ffmpeg_args=(-DFFMPEG_PREPARED_BINARIES="${ffmpeg_bundle}")
-          else
-            echo "::warning::Patched FFmpeg bundle unavailable, linking stock FFmpeg (no vt_drain)"
+          if [[ ! -f "${ffmpeg_bundle}/.frame_drain_ok" ]]; then
+            echo "::error::Patched FFmpeg bundle unavailable (no vt_drain), refusing to build with stock FFmpeg"
+            exit 1
           fi
+          echo "Using patched FFmpeg bundle: ${ffmpeg_bundle}"
+          ffmpeg_args=(-DFFMPEG_PREPARED_BINARIES="${ffmpeg_bundle}")
           cmake \
             "${ffmpeg_args[@]}" \
             -B build \

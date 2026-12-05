@@ -41,7 +41,6 @@ static void reap_exited_helper(void) {
     vd_height = 0;
     vd_fps = 0;
     vd_hidpi = false;
-    [[NSFileManager defaultManager] removeItemAtPath:@"/tmp/sunshine_vd_id" error:nil];
   }
 }
 
@@ -196,9 +195,6 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
 
   NSLog(@"[Sunshine] Virtual display %u created via vd_helper (pid=%d)", displayID, pid);
 
-  // Write display ID to file so launch scripts can find the virtual display
-  [@(displayID).stringValue writeToFile:@"/tmp/sunshine_vd_id" atomically:YES encoding:NSUTF8StringEncoding error:nil];
-
   // Wait until this process sees the display too, instead of a fixed delay on the session start path:
   // up to 5s, then a short settle for the mode switch. ScreenCaptureKit retries on its own if it lags.
   BOOL found = NO;
@@ -254,7 +250,6 @@ void virtual_display_destroy(void) {
     vd_fps = 0;
     vd_reused = false;
     NSLog(@"[Sunshine] Destroyed virtual display %u", old_id);
-    [[NSFileManager defaultManager] removeItemAtPath:@"/tmp/sunshine_vd_id" error:nil];
   }
 
   pthread_mutex_unlock(&vd_mutex);

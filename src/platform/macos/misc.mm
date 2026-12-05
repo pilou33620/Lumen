@@ -126,11 +126,13 @@ namespace platf {
       BOOST_LOG(error) << "No screen capture permission!"sv;
       BOOST_LOG(error) << "Please activate it in 'System Preferences' -> 'Privacy' -> 'Screen Recording'"sv;
       CGRequestScreenCaptureAccess();
-      return nullptr;
+      // Keep going: the host must stay awake and reachable so the permission can be granted
+      // remotely; capture re-checks it through is_screen_capture_allowed().
+    } else {
+      // Record that we determined that we have the screen capture permission.
+      screen_capture_allowed = true;
     }
 #pragma clang diagnostic pop
-    // Record that we determined that we have the screen capture permission.
-    screen_capture_allowed = true;
 
     struct macos_deinit_t: deinit_t {
       // Idle sleep would take a headless host off the network between sessions; the screen may still sleep.

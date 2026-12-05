@@ -72,7 +72,7 @@ namespace platf::macos {
       if (!device->emulated) {
         return nullptr;
       }
-      BOOST_LOG(warning) << "macOS controller " << index << ": virtual HID unavailable; using keyboard/mouse emulation";
+      BOOST_LOG(warning) << "macOS controller " << index << ": virtual HID unavailable; using keyboard/mouse emulation. Games will not see a real controller until the libvirtualhid Virtual HID Broker is installed and approved in System Settings";
       return device;
     }
   }  // namespace

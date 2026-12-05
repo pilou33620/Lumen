@@ -10,6 +10,7 @@
 #include <future>
 #include <optional>
 #include <queue>
+#include <thread>
 #include <utility>
 
 // lib includes
@@ -2249,7 +2250,9 @@ namespace stream {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
         if (proc::proc.running()) {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
+          // The tray update blocks until the main thread answers; off this thread it can
+          // never hold up the session teardown or start (and trip the hang watchdog).
+          std::thread([name = proc::proc.get_last_run_app_name()] { system_tray::update_tray_pausing(name); }).detach();
 #endif
         } else {
           // We have no app running and also no clients anymore.
@@ -2305,7 +2308,9 @@ namespace stream {
       if (++running_sessions == 1) {
         platf::streaming_will_start();
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-        system_tray::update_tray_playing(proc::proc.get_last_run_app_name());
+        // The tray update blocks until the main thread answers; off this thread it can
+        // never hold up the session teardown or start (and trip the hang watchdog).
+        std::thread([name = proc::proc.get_last_run_app_name()] { system_tray::update_tray_playing(name); }).detach();
 #endif
       }
 

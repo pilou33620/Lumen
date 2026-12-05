@@ -494,35 +494,6 @@ namespace config {
   namespace vt {
 
     /**
-     * @brief Enumerates supported coder options.
-     */
-    enum coder_e : int {
-      _auto = 0,  ///< Auto
-      cabac,  ///< CABAC
-      cavlc  ///< CAVLC
-    };
-
-    /**
-     * @brief Parse an entropy-coder mode from configuration text.
-     *
-     * @param coder Entropy-coder mode selected in the configuration.
-     * @return Parsed enum value, or the setting-specific default when the text is unknown.
-     */
-    int coder_from_view(const std::string_view &coder) {
-      if (coder == "auto"sv) {
-        return _auto;
-      }
-      if (coder == "cabac"sv || coder == "ac"sv) {
-        return cabac;
-      }
-      if (coder == "cavlc"sv || coder == "vlc"sv) {
-        return cavlc;
-      }
-
-      return -1;
-    }
-
-    /**
      * @brief Parse whether VideoToolbox software encoding is allowed.
      *
      * @param software Whether the software encoder path is being configured.
@@ -750,7 +721,11 @@ namespace config {
   video_t video {
     28,  // qp
 
+#ifdef __APPLE__
+    2,  // hevc_mode: every Apple Silicon encoder has HEVC, and the startup probe fails headless before the virtual display exists
+#else
     0,  // hevc_mode
+#endif
     0,  // av1_mode
 
     2,  // min_threads
@@ -793,7 +768,6 @@ namespace config {
       0,
       0,
       1,
-      -1,
     },  // vt
 
     {
@@ -1611,13 +1585,16 @@ namespace config {
    *
    * @return Platform-supported gamepad backend names accepted by configuration.
    */
-  std::vector<std::string_view> &get_supported_gamepad_options() {
-    const auto options = platf::supported_gamepads(nullptr);
-    static std::vector<std::string_view> opts {};
-    opts.reserve(options.size());
-    for (auto &opt : options) {
-      opts.emplace_back(opt.name);
-    }
+  const std::vector<std::string_view> &get_supported_gamepad_options() {
+    // The views point into `options`, so both live for the whole program and are built once.
+    static const auto options = platf::supported_gamepads(nullptr);
+    static const auto opts = [] {
+      std::vector<std::string_view> views;
+      for (const auto &opt : options) {
+        views.emplace_back(opt.name);
+      }
+      return views;
+    }();
     return opts;
   }
 
@@ -1714,7 +1691,6 @@ namespace config {
       }
     }
 
-    int_f(vars, "vt_coder", video.vt.vt_coder, vt::coder_from_view);
     int_f(vars, "vt_software", video.vt.vt_allow_sw, vt::allow_software_from_view);
     int_f(vars, "vt_software", video.vt.vt_require_sw, vt::force_software_from_view);
     int_f(vars, "vt_realtime", video.vt.vt_realtime, vt::rt_from_view);

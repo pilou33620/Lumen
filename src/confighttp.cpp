@@ -12,9 +12,11 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <mutex>
 #include <new>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -591,6 +593,54 @@ namespace confighttp {
     response->write(SimpleWeb::StatusCode::redirection_temporary_redirect, headers);
   }
 
+  namespace {
+    // Slows down password guessing from the LAN (or Tailscale): a few tries, then a short lockout per address.
+    // shortcut: map keeps one entry per failing address until it succeeds, fine for a LAN-only UI.
+    struct login_failures_t {
+      int count = 0;
+      std::chrono::steady_clock::time_point blocked_until;
+    };
+
+    constexpr int max_login_failures = 5;
+    constexpr auto login_lockout = std::chrono::minutes(1);
+    std::mutex login_failures_mutex;
+    std::unordered_map<std::string, login_failures_t> login_failures;
+
+    void record_login_failure(const std::string &address) {
+      const std::scoped_lock lock(login_failures_mutex);
+      if (auto &failures = login_failures[address]; ++failures.count >= max_login_failures) {
+        failures.count = 0;
+        failures.blocked_until = std::chrono::steady_clock::now() + login_lockout;
+        BOOST_LOG(warning) << "Web UI: ["sv << address << "] -- too many failed logins, blocked for one minute"sv;
+      }
+    }
+
+    bool login_blocked(const std::string &address) {
+      const std::scoped_lock lock(login_failures_mutex);
+      const auto it = login_failures.find(address);
+      return it != login_failures.end() && std::chrono::steady_clock::now() < it->second.blocked_until;
+    }
+
+    void clear_login_failures(const std::string &address) {
+      const std::scoped_lock lock(login_failures_mutex);
+      login_failures.erase(address);
+    }
+  }  // namespace
+
+  /**
+   * @brief Whether the first-time setup (choosing the web UI credentials) may come from this request.
+   * Until credentials exist anyone could claim the host, so only this Mac itself may do it.
+   */
+  bool first_setup_allowed(const resp_https_t &response, const req_https_t &request) {
+    auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
+    if (net::from_address(address) == net::PC) {
+      return true;
+    }
+    BOOST_LOG(warning) << "Web UI: ["sv << address << "] -- first-time setup is only allowed from this computer (https://localhost)"sv;
+    response->write(SimpleWeb::StatusCode::client_error_forbidden, "First-time setup must be done on the host itself: open https://localhost:47990 on the Mac (Screen Sharing works).");
+    return false;
+  }
+
   /**
    * @brief Authenticate the user.
    * @param response The HTTP response object.
@@ -612,6 +662,11 @@ namespace confighttp {
       return false;
     }
 
+    if (login_blocked(address)) {
+      response->write(SimpleWeb::StatusCode::client_error_too_many_requests, "Too many failed logins, try again in a minute.");
+      return false;
+    }
+
     auto fg = util::fail_guard([&]() {
       send_unauthorized(response, request);
     });
@@ -622,10 +677,15 @@ namespace confighttp {
     }
 
     const auto &rawAuth = auth->second;
+    if (!rawAuth.starts_with("Basic "sv)) {
+      record_login_failure(address);
+      return false;
+    }
     auto authData = SimpleWeb::Crypto::Base64::decode(rawAuth.substr("Basic "sv.length()));
 
     const auto index = static_cast<int>(authData.find(':'));
     if (index >= authData.size() - 1) {
+      record_login_failure(address);
       return false;
     }
 
@@ -633,9 +693,11 @@ namespace confighttp {
     const auto password = authData.substr(index + 1);
 
     if (const auto hash = util::hex(crypto::hash(password + config::sunshine.salt)).to_string(); !boost::iequals(username, config::sunshine.username) || hash != config::sunshine.password) {
+      record_login_failure(address);
       return false;
     }
 
+    clear_login_failures(address);
     fg.disable();
     return true;
   }
@@ -888,6 +950,9 @@ namespace confighttp {
     // Special handling for welcome page: redirect if the username is already set
     if (redirect_if_username && !config::sunshine.username.empty()) {
       send_redirect(response, request, "/");
+      return;
+    }
+    if (redirect_if_username && !first_setup_allowed(response, request)) {
       return;
     }
 
@@ -1753,7 +1818,7 @@ namespace confighttp {
     if (!check_content_type(response, request, "application/json")) {
       return;
     }
-    if (!config::sunshine.username.empty() && !authenticate(response, request)) {
+    if (config::sunshine.username.empty() ? !first_setup_allowed(response, request) : !authenticate(response, request)) {
       return;
     }
 

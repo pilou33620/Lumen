@@ -325,7 +325,7 @@
     "keyboard": "Enable Keyboard Input",
     "keyboard_desc": "Allows guests to control the host system with the keyboard",
     "lan_encryption_mode": "LAN Encryption Mode",
-    "lan_encryption_mode_1": "Enabled for supported clients",
+    "lan_encryption_mode_1": "Enabled for supported clients (default)",
     "lan_encryption_mode_2": "Required for all clients",
     "lan_encryption_mode_desc": "This determines when encryption will be used when streaming over your local network. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
     "locale": "Locale",
@@ -492,8 +492,8 @@
     "vt_software_allowed": "Allowed",
     "vt_software_forced": "Forced",
     "wan_encryption_mode": "WAN Encryption Mode",
-    "wan_encryption_mode_1": "Enabled for supported clients (default)",
-    "wan_encryption_mode_2": "Required for all clients",
+    "wan_encryption_mode_1": "Enabled for supported clients",
+    "wan_encryption_mode_2": "Required for all clients (default)",
     "wan_encryption_mode_desc": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients."
   },
   "index": {
