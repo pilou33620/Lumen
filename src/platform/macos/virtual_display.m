@@ -44,6 +44,19 @@ static void reap_exited_helper(void) {
   }
 }
 
+// Stop a vd_helper and always collect it: SIGTERM lets it remove its display cleanly, SIGKILL
+// after 2 s bounds the wait if WindowServer is stuck, and the final waitpid leaves no zombie.
+static void stop_helper(pid_t pid) {
+  kill(pid, SIGTERM);
+  for (int i = 0; i < 20; i++) {
+    if (waitpid(pid, NULL, WNOHANG) != 0) return;
+    usleep(100000); // 100ms
+  }
+  NSLog(@"[Sunshine] vd_helper (pid=%d) did not exit after SIGTERM, killing it", pid);
+  kill(pid, SIGKILL);
+  waitpid(pid, NULL, 0);
+}
+
 // Get the path to the vd_helper binary (same directory as sunshine)
 static NSString *helperPath(void) {
   NSString *mainExe = [[NSBundle mainBundle] executablePath];
@@ -66,7 +79,8 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
   reap_exited_helper();
 
   // Reuse existing persistent vd_helper if alive and parameters match
-  if (vd_helper_pid > 0 && vd_display_id != 0 && kill(vd_helper_pid, 0) == 0 &&
+  // CGDisplayIsOnline: macOS may have removed the display (WindowServer or GPU reset) under a live helper.
+  if (vd_helper_pid > 0 && vd_display_id != 0 && kill(vd_helper_pid, 0) == 0 && CGDisplayIsOnline(vd_display_id) &&
       vd_width == width && vd_height == height && vd_fps == fps && vd_hidpi == hidpi) {
     NSLog(@"[Sunshine] Reusing persistent virtual display %u (pid=%d, %dx%d@%dHz)",
           vd_display_id, vd_helper_pid, width, height, fps);
@@ -82,9 +96,7 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
   if (vd_helper_pid > 0) {
     NSLog(@"[Sunshine] Killing existing vd_helper (pid=%d, display=%u) before creating new one",
           vd_helper_pid, vd_display_id);
-    kill(vd_helper_pid, SIGTERM);
-    int status;
-    waitpid(vd_helper_pid, &status, 0);
+    stop_helper(vd_helper_pid);
     vd_helper_pid = 0;
     vd_display_id = 0;
     vd_width = 0;
@@ -236,13 +248,7 @@ void virtual_display_destroy(void) {
     uint32_t old_id = vd_display_id;
     pid_t old_pid = vd_helper_pid;
     NSLog(@"[Sunshine] Destroying virtual display %u (killing vd_helper pid=%d)", old_id, old_pid);
-    kill(old_pid, SIGTERM);
-    // Non-blocking wait — child might take a moment
-    int status;
-    for (int i = 0; i < 10; i++) {
-      if (waitpid(old_pid, &status, WNOHANG) != 0) break;
-      usleep(100000); // 100ms
-    }
+    stop_helper(old_pid);
     vd_helper_pid = 0;
     vd_display_id = 0;
     vd_width = 0;

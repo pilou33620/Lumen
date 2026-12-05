@@ -115,10 +115,15 @@ API_AVAILABLE(macos(12.3))
             dispatch_semaphore_signal(initSemaphore);
         }];
 
-        dispatch_semaphore_wait(initSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        const long timedOut = dispatch_semaphore_wait(initSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
         dispatch_release(initSemaphore);  // a late completion still holds it through its block
 
         if (!initSuccess) {
+            // Manual retain/release: a failed init owns self. After a timeout the late completion
+            // still writes to self, so that rare case keeps the object alive on purpose.
+            if (!timedOut) {
+                [self release];
+            }
             return nil;
         }
     }
@@ -129,6 +134,7 @@ API_AVAILABLE(macos(12.3))
     [self stopCapture];
     self.shareableContent = nil;
     self.hdrColorSpaceName = nil;
+    self.shouldAbortStart = nil;
     self.videoQueue = nil;
     self.audioQueue = nil;
     [super dealloc];
@@ -225,6 +231,10 @@ API_AVAILABLE(macos(12.3))
     return nil;
 }
 
+- (BOOL)startAbandoned {
+    return self.shouldAbortStart && self.shouldAbortStart();
+}
+
 - (SCDisplay *)findDisplayWithIDRetrying:(CGDirectDisplayID)displayID {
     // First try with cached content
     SCDisplay *display = [self findDisplayWithID:displayID];
@@ -233,7 +243,13 @@ API_AVAILABLE(macos(12.3))
     // Virtual displays may not appear immediately — retry with fresh content
     for (int attempt = 1; attempt <= 3; attempt++) {
         NSLog(@"[SCCapture] Display %u not found in SCShareableContent, refreshing (attempt %d/3)", displayID, attempt);
-        [NSThread sleepForTimeInterval:1.0];
+        for (int slice = 0; slice < 4; slice++) {
+            if ([self startAbandoned]) {
+                NSLog(@"[SCCapture] Capture start abandoned, the session ended");
+                return nil;
+            }
+            [NSThread sleepForTimeInterval:0.25];
+        }
 
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         __block BOOL success = NO;
@@ -246,7 +262,7 @@ API_AVAILABLE(macos(12.3))
             dispatch_semaphore_signal(sem);
         }];
 
-        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
         dispatch_release(sem);
 
         if (success) {
@@ -393,7 +409,7 @@ API_AVAILABLE(macos(12.3))
             dispatch_semaphore_signal(startSemaphore);
         }];
 
-        dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
         dispatch_release(startSemaphore);
 
         if (!startSuccess) {

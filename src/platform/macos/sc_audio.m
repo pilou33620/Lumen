@@ -34,9 +34,14 @@ API_AVAILABLE(macos(12.3))
 
         dispatch_queue_attr_t qos = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, DISPATCH_QUEUE_PRIORITY_HIGH);
-        self.audioQueue = dispatch_queue_create("dev.lizardbyte.sunshine.scAudioQueue", qos);
+        // Built without ARC: the properties retain, so drop the creation references.
+        dispatch_queue_t audioQueue = dispatch_queue_create("dev.lizardbyte.sunshine.scAudioQueue", qos);
+        self.audioQueue = audioQueue;
+        dispatch_release(audioQueue);
 
-        self.samplesArrivedSignal = [[NSCondition alloc] init];
+        NSCondition *signal = [[NSCondition alloc] init];
+        self.samplesArrivedSignal = signal;
+        [signal release];
     }
     return self;
 }
@@ -47,7 +52,9 @@ API_AVAILABLE(macos(12.3))
 
 - (void)dealloc {
     [self stopCapture];
-    [self.samplesArrivedSignal release];
+    self.samplesArrivedSignal = nil;
+    self.shareableContent = nil;
+    self.audioQueue = nil;
     [super dealloc];
 }
 
@@ -57,8 +64,10 @@ API_AVAILABLE(macos(12.3))
         return -1;
     }
 
-    // Initialize the circular buffer
-    TPCircularBufferInit(&_audioSampleBuffer, kAudioBufferLength);
+    // Initialize the circular buffer (stopCapture frees it, including after a failed start)
+    if (!_audioSampleBuffer.buffer) {
+        TPCircularBufferInit(&_audioSampleBuffer, kAudioBufferLength);
+    }
 
     // Get shareable content
     dispatch_semaphore_t initSemaphore = dispatch_semaphore_create(0);
@@ -75,14 +84,17 @@ API_AVAILABLE(macos(12.3))
     }];
 
     long result = dispatch_semaphore_wait(initSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    dispatch_release(initSemaphore);  // a late completion still holds it through its block
     if (result != 0 || !initSuccess) {
         NSLog(@"[SCAudioCapture] Timeout or failure getting shareable content");
+        [self stopCapture];
         return -1;
     }
 
     // We need at least one display to create a content filter
     if (self.shareableContent.displays.count == 0) {
         NSLog(@"[SCAudioCapture] No displays available");
+        [self stopCapture];
         return -1;
     }
 
@@ -108,16 +120,22 @@ API_AVAILABLE(macos(12.3))
 
     // Create the stream
     NSError *error = nil;
-    self.stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
+    SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
+    [filter release];
+    [config release];
+    self.stream = stream;
+    [stream release];
 
     if (!self.stream) {
         NSLog(@"[SCAudioCapture] Failed to create SCStream");
+        [self stopCapture];
         return -1;
     }
 
     // Add audio output - this is the key!
     if (![self.stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:self.audioQueue error:&error]) {
         NSLog(@"[SCAudioCapture] Failed to add audio output: %@", error.localizedDescription);
+        [self stopCapture];
         return -1;
     }
 
@@ -139,22 +157,23 @@ API_AVAILABLE(macos(12.3))
     }];
 
     result = dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    dispatch_release(startSemaphore);
     if (result != 0 || !startSuccess) {
         NSLog(@"[SCAudioCapture] Timeout or failure starting capture");
+        [self stopCapture];
         return -1;
     }
 
-    self.isCapturing = YES;
+    // Set on the sample queue, which is where the output callback reads it.
+    dispatch_sync(self.audioQueue, ^{
+        self.isCapturing = YES;
+    });
     return 0;
 }
 
 - (void)stopCapture {
-    if (!self.isCapturing) {
-        return;
-    }
-
-    self.isCapturing = NO;
-
+    // Not gated on isCapturing: a stream that stopped by itself (didStopWithError) or a failed
+    // start still has a stream and a buffer to release.
     if (self.stream) {
         dispatch_semaphore_t stopSemaphore = dispatch_semaphore_create(0);
 
@@ -166,14 +185,26 @@ API_AVAILABLE(macos(12.3))
         }];
 
         dispatch_semaphore_wait(stopSemaphore, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+        dispatch_release(stopSemaphore);
         self.stream = nil;
+    }
+
+    // Runs after any output callback already queued, and every later one sees isCapturing == NO,
+    // so nothing writes into the buffer once it is freed below, even if the stop timed out.
+    if (self.audioQueue) {
+        dispatch_sync(self.audioQueue, ^{
+            self.isCapturing = NO;
+        });
     }
 
     // Signal any waiting threads
     [self.samplesArrivedSignal signal];
 
     // Clean up the buffer
-    TPCircularBufferCleanup(&_audioSampleBuffer);
+    if (_audioSampleBuffer.buffer) {
+        TPCircularBufferCleanup(&_audioSampleBuffer);
+        memset(&_audioSampleBuffer, 0, sizeof(_audioSampleBuffer));
+    }
 }
 
 #pragma mark - SCStreamDelegate
@@ -190,7 +221,7 @@ API_AVAILABLE(macos(12.3))
     didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                    ofType:(SCStreamOutputType)type {
 
-    if (type == SCStreamOutputTypeAudio) {
+    if (type == SCStreamOutputTypeAudio && self.isCapturing) {
         // Get the format description to understand the audio format
         CMFormatDescriptionRef formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer);
         if (!formatDesc) {

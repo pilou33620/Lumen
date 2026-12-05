@@ -1498,7 +1498,20 @@ namespace nvhttp {
     }
     const auto launch_session = make_launch_session(host_audio, args);
 
+    // Undo the display preparation below if this resume fails, as launch() does.
+    bool revert_display_configuration {false};
+    auto revert_guard = util::fail_guard([&]() {
+      if (revert_display_configuration) {
+        display_device::revert_configuration();
+#ifdef __APPLE__
+        platf::streaming_will_stop();  // release the virtual display created for this failed resume
+#endif
+      }
+    });
+
     if (no_active_sessions) {
+      revert_display_configuration = true;
+
       // We want to prepare display only if there are no active sessions at
       // the moment. This should be done before probing encoders as it could
       // change the active displays.
@@ -1544,6 +1557,7 @@ namespace nvhttp {
     tree.put("root.resume", 1);
 
     rtsp_stream::launch_session_raise(launch_session);
+    revert_display_configuration = false;
   }
 
   /**

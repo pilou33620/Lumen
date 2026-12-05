@@ -144,10 +144,16 @@ namespace platf {
    * @brief Forward state to an active macOS controller.
    */
   void gamepad_update(input_t &input, int nr, const gamepad_state_t &state) {
-    if (const auto device = macos::find_gamepad_slot(virtualhid::get_input_context(input).macos_gamepads, nr)) {
+    auto &context = virtualhid::get_input_context(input);
+    if (const auto device = macos::find_gamepad_slot(context.macos_gamepads, nr)) {
       device->update(state);
-    } else {
-      virtualhid::gamepad_update(virtualhid::get_input_context(input), nr, state);
+    } else if (!virtualhid::gamepad_update(context, nr, state)) {
+      // The broker dropped this controller mid-session: keep the player going on the native fallback.
+      BOOST_LOG(warning) << "macOS controller " << nr << ": libvirtualhid device lost, switching to the native fallback";
+      virtualhid::free_gamepad(context, nr);
+      if (macos::allocate_gamepad_slot(context.macos_gamepads, nr, macos::create_native_gamepad) == 0) {
+        macos::find_gamepad_slot(context.macos_gamepads, nr)->update(state);
+      }
     }
   }
 

@@ -51,6 +51,9 @@ typedef void (^AudioSampleCallbackBlock)(CMSampleBufferRef);
 @property (nonatomic, copy) AudioSampleCallbackBlock audioCallback;
 @property (nonatomic, strong) dispatch_semaphore_t captureSignal;
 @property (nonatomic, assign) BOOL stopping;
+/// Polled on the capture thread while a capture start waits for its display; YES abandons the start
+/// (the session ended), so ending a session never waits for the display retries.
+@property (nonatomic, copy) BOOL (^shouldAbortStart)(void);
 
 + (NSArray<NSDictionary *> *)displayNames;
 + (NSString *)getDisplayName:(CGDirectDisplayID)displayID;

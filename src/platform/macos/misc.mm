@@ -313,11 +313,31 @@ namespace platf {
     // Unimplemented
   }
 
+  namespace {
+    std::mutex display_awake_mutex;
+    IOPMAssertionID display_awake = kIOPMNullAssertionID;  ///< Held while streaming.
+  }  // namespace
+
   void streaming_will_start() {
-    // Nothing to do
+    // Gamepad reports do not count as user activity, so a controller-only session would let the
+    // (virtual) display sleep after the "turn display off" delay and freeze the stream.
+    const std::scoped_lock lock(display_awake_mutex);
+    if (display_awake == kIOPMNullAssertionID &&
+        IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, CFSTR("Lumax: streaming en cours"), &display_awake) != kIOReturnSuccess) {
+      display_awake = kIOPMNullAssertionID;
+      BOOST_LOG(warning) << "Could not keep the display awake while streaming"sv;
+    }
   }
 
   void streaming_will_stop() {
+    {
+      // Also reached without a start (a launch that failed or never connected), so release only once.
+      const std::scoped_lock lock(display_awake_mutex);
+      if (display_awake != kIOPMNullAssertionID) {
+        IOPMAssertionRelease(display_awake);
+        display_awake = kIOPMNullAssertionID;
+      }
+    }
     if (config::video.virtual_display_persist) {
       virtual_display_deactivate();
     } else {
@@ -327,7 +347,9 @@ namespace platf {
   }
 
   std::uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
-    return ::virtual_display_create(width, height, fps, hidpi);
+    @autoreleasepool {  // the nvhttp thread has no pool of its own
+      return ::virtual_display_create(width, height, fps, hidpi);
+    }
   }
 
   void virtual_display_destroy() {

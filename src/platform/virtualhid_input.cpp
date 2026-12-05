@@ -24,7 +24,6 @@
 #include "virtualhid_input.h"
 
 #ifdef __APPLE__
-#include <ApplicationServices/ApplicationServices.h>
 #include "src/platform/macos/smooth_scroll.h"
 #endif
 
@@ -692,9 +691,9 @@ namespace platf::virtualhid {
     }
   }
 
-  void gamepad_update(input_context_t &context, int nr, const gamepad_state_t &state) {
+  bool gamepad_update(input_context_t &context, int nr, const gamepad_state_t &state) {
     if (!has_gamepad(context, nr)) {
-      return;
+      return true;
     }
 
     auto &gamepad = context.gamepads[nr];
@@ -704,7 +703,18 @@ namespace platf::virtualhid {
     updated_state.gyroscope = cached_state.gyroscope;
     updated_state.battery = cached_state.battery;
     updated_state.touchpad_contacts = cached_state.touchpad_contacts;
-    log_failure("submit libvirtualhid gamepad state"sv, gamepad->adapter->set_state(updated_state));
+    const auto status = gamepad->adapter->set_state(updated_state);
+    log_failure("submit libvirtualhid gamepad state"sv, status);
+    switch (status.code()) {
+      // The device or its broker is gone for good (broker restarted, crashed, or license revoked).
+      case lvh::ErrorCode::backend_unavailable:
+      case lvh::ErrorCode::device_closed:
+      case lvh::ErrorCode::license_required:
+      case lvh::ErrorCode::license_invalid:
+        return false;
+      default:
+        return true;
+    }
   }
 
   void gamepad_touch(input_context_t &context, const gamepad_touch_t &touch) {
@@ -1034,28 +1044,6 @@ namespace platf {
   }
 
   std::unique_ptr<client_input_t> allocate_client_input_context(input_t &input) {
-#ifdef __APPLE__
-    // libvirtualhid caches CGMainDisplayID() inside its runtime SharedState.
-    // When a virtual display becomes the main display for a session, refresh
-    // the runtime so mouse/pointer bounds target the new main display.
-    const auto vd_id = platf::virtual_display_get_id();
-    const bool no_active_gamepads = std::none_of(
-      input->virtualhid.gamepads.begin(),
-      input->virtualhid.gamepads.end(),
-      [](const auto &slot) { return slot != nullptr; }
-    );
-    if (vd_id != 0 && no_active_gamepads) {
-      BOOST_LOG(info) << "Refreshing libvirtualhid runtime for virtual display "sv << vd_id
-                      << " (CGMainDisplayID="sv << CGMainDisplayID() << ")"sv;
-      input->virtualhid.mouse.reset();
-      input->virtualhid.keyboard.reset();
-      input->virtualhid.runtime = virtualhid::create_runtime(lvh::BackendKind::platform_default);
-      if (input->virtualhid.runtime) {
-        input->virtualhid.refresh_keyboard();
-        input->virtualhid.refresh_mouse();
-      }
-    }
-#endif
     return std::make_unique<client_input_raw_t>(input);
   }
 

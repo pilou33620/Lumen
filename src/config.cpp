@@ -1328,7 +1328,7 @@ namespace config {
    * @return True when the tested parser condition is met.
    */
   bool to_bool(std::string &boolean) {
-    std::for_each(std::begin(boolean), std::end(boolean), [](char ch) {
+    std::ranges::transform(boolean, std::begin(boolean), [](unsigned char ch) {
       return (char) std::tolower(ch);
     });
 
@@ -1691,8 +1691,11 @@ namespace config {
       }
     }
 
-    int_f(vars, "vt_software", video.vt.vt_allow_sw, vt::allow_software_from_view);
-    int_f(vars, "vt_software", video.vt.vt_require_sw, vt::force_software_from_view);
+    // One key feeds two fields: read it once, since reading a key consumes it.
+    if (std::string vt_software; string_f(vars, "vt_software", vt_software), !vt_software.empty()) {
+      video.vt.vt_allow_sw = vt::allow_software_from_view(vt_software);
+      video.vt.vt_require_sw = vt::force_software_from_view(vt_software);
+    }
     int_f(vars, "vt_realtime", video.vt.vt_realtime, vt::rt_from_view);
     int_f(vars, "vt_low_latency", video.vt.vt_low_latency, vt::rt_from_view);
     int_f(vars, "vt_drain", video.vt.vt_drain, vt::drain_from_view);

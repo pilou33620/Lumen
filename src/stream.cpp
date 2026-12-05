@@ -4,10 +4,12 @@
  */
 
 // standard includes
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
+#include <mutex>
 #include <optional>
 #include <queue>
 #include <thread>
@@ -2179,6 +2181,31 @@ namespace stream {
     audio::capture(session->mail, session->config.audio, session);
   }
 
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+  namespace {
+    /**
+     * @brief Update the tray off the session thread, in order.
+     *
+     * tray_update() blocks until the main thread answers, so it must never hold up a session start
+     * or teardown (and trip the hang watchdog). An update that is overtaken by a newer one before
+     * it runs is dropped, so a quick disconnect and reconnect never ends on the "paused" icon.
+     *
+     * @param update Tray update to run with the last launched app's name.
+     */
+    void update_tray_async(void (*update)(std::string)) {
+      static std::mutex order_mutex;
+      static std::atomic<std::uint64_t> latest {0};
+      const auto sequence = ++latest;
+      std::thread([update, sequence, name = proc::proc.get_last_run_app_name()] {
+        const std::scoped_lock lock(order_mutex);
+        if (sequence == latest.load()) {
+          update(name);
+        }
+      }).detach();
+    }
+  }  // namespace
+#endif
+
   namespace session {
     std::atomic_uint running_sessions;  ///< Running sessions.
 
@@ -2250,9 +2277,7 @@ namespace stream {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
         if (proc::proc.running()) {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          // The tray update blocks until the main thread answers; off this thread it can
-          // never hold up the session teardown or start (and trip the hang watchdog).
-          std::thread([name = proc::proc.get_last_run_app_name()] { system_tray::update_tray_pausing(name); }).detach();
+          update_tray_async(system_tray::update_tray_pausing);
 #endif
         } else {
           // We have no app running and also no clients anymore.
@@ -2308,9 +2333,7 @@ namespace stream {
       if (++running_sessions == 1) {
         platf::streaming_will_start();
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-        // The tray update blocks until the main thread answers; off this thread it can
-        // never hold up the session teardown or start (and trip the hang watchdog).
-        std::thread([name = proc::proc.get_last_run_app_name()] { system_tray::update_tray_playing(name); }).detach();
+        update_tray_async(system_tray::update_tray_playing);
 #endif
       }
 

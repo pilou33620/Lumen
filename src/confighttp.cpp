@@ -594,36 +594,88 @@ namespace confighttp {
   }
 
   namespace {
-    // Slows down password guessing from the LAN (or Tailscale): a few tries, then a short lockout per address.
-    // shortcut: map keeps one entry per failing address until it succeeds, fine for a LAN-only UI.
+    // Slows down password guessing from the LAN (or Tailscale): a few tries, then a short lockout.
+    // shortcut: one map entry per failing address (or IPv6 /64) until it succeeds or is pruned, fine for a LAN-only UI.
     struct login_failures_t {
       int count = 0;
+      std::size_t last_auth = 0;  ///< Hash of the last rejected Authorization header.
+      std::chrono::steady_clock::time_point last_failure;
       std::chrono::steady_clock::time_point blocked_until;
     };
 
     constexpr int max_login_failures = 5;
+    constexpr int max_global_login_failures = 20;  ///< Across all addresses, stops guessing from many addresses at once.
     constexpr auto login_lockout = std::chrono::minutes(1);
+    constexpr auto login_failure_memory = std::chrono::minutes(10);
+    constexpr auto logout_username = "sunshine-logout"sv;  ///< Navbar.vue logs out by sending these bogus credentials.
     std::mutex login_failures_mutex;
     std::unordered_map<std::string, login_failures_t> login_failures;
+    int global_login_failures = 0;
+    std::chrono::steady_clock::time_point global_failures_since;
+    std::chrono::steady_clock::time_point global_blocked_until;
 
-    void record_login_failure(const std::string &address) {
+    /**
+     * @brief Throttle key of a request: its IPv4 address, or its IPv6 /64, which one device can fill with addresses.
+     */
+    std::string login_key(const req_https_t &request) {
+      const auto address = request->remote_endpoint().address();
+      if (address.is_v6() && !address.to_v6().is_v4_mapped()) {
+        auto bytes = address.to_v6().to_bytes();
+        std::fill(bytes.begin() + 8, bytes.end(), 0);
+        return boost::asio::ip::address_v6(bytes).to_string() + "/64";
+      }
+      return net::addr_to_normalized_string(address);
+    }
+
+    /**
+     * @brief Count a rejected login. The same rejected credentials sent again (a page polling with
+     * stale credentials, a logout) count once, so only new guesses use up the attempts.
+     */
+    void record_login_failure(const std::string &key, std::string_view raw_auth) {
+      const auto now = std::chrono::steady_clock::now();
+      const auto auth_hash = std::hash<std::string_view> {}(raw_auth);
       const std::scoped_lock lock(login_failures_mutex);
-      if (auto &failures = login_failures[address]; ++failures.count >= max_login_failures) {
+      std::erase_if(login_failures, [&now](const auto &entry) {
+        return now - entry.second.last_failure > login_failure_memory && now >= entry.second.blocked_until;
+      });
+
+      auto &failures = login_failures[key];
+      if (failures.count > 0 && failures.last_auth == auth_hash) {
+        return;
+      }
+      failures.last_auth = auth_hash;
+      failures.last_failure = now;
+      if (++failures.count >= max_login_failures) {
         failures.count = 0;
-        failures.blocked_until = std::chrono::steady_clock::now() + login_lockout;
-        BOOST_LOG(warning) << "Web UI: ["sv << address << "] -- too many failed logins, blocked for one minute"sv;
+        failures.blocked_until = now + login_lockout;
+        BOOST_LOG(warning) << "Web UI: ["sv << key << "] -- too many failed logins, blocked for one minute"sv;
+      }
+
+      if (now - global_failures_since > login_lockout) {
+        global_failures_since = now;
+        global_login_failures = 0;
+      }
+      if (++global_login_failures >= max_global_login_failures) {
+        global_login_failures = 0;
+        global_blocked_until = now + login_lockout;
+        BOOST_LOG(warning) << "Web UI: too many failed logins from several addresses, remote logins blocked for one minute"sv;
       }
     }
 
-    bool login_blocked(const std::string &address) {
+    bool login_blocked(const std::string &key, bool from_this_computer) {
+      const auto now = std::chrono::steady_clock::now();
       const std::scoped_lock lock(login_failures_mutex);
-      const auto it = login_failures.find(address);
-      return it != login_failures.end() && std::chrono::steady_clock::now() < it->second.blocked_until;
+      // The global block never locks out the Mac itself, so the owner can always log in locally.
+      if (!from_this_computer && now < global_blocked_until) {
+        return true;
+      }
+      const auto it = login_failures.find(key);
+      return it != login_failures.end() && now < it->second.blocked_until;
     }
 
-    void clear_login_failures(const std::string &address) {
+    void clear_login_failures(const std::string &key) {
       const std::scoped_lock lock(login_failures_mutex);
-      login_failures.erase(address);
+      login_failures.erase(key);
     }
   }  // namespace
 
@@ -637,7 +689,7 @@ namespace confighttp {
       return true;
     }
     BOOST_LOG(warning) << "Web UI: ["sv << address << "] -- first-time setup is only allowed from this computer (https://localhost)"sv;
-    response->write(SimpleWeb::StatusCode::client_error_forbidden, "First-time setup must be done on the host itself: open https://localhost:47990 on the Mac (Screen Sharing works).");
+    response->write(SimpleWeb::StatusCode::client_error_forbidden, std::format("First-time setup must be done on the host itself: open https://localhost:{} on the Mac (Screen Sharing works).", net::map_port(PORT_HTTPS)));
     return false;
   }
 
@@ -662,7 +714,8 @@ namespace confighttp {
       return false;
     }
 
-    if (login_blocked(address)) {
+    const auto throttle_key = login_key(request);
+    if (login_blocked(throttle_key, net::from_address(address) == net::PC)) {
       response->write(SimpleWeb::StatusCode::client_error_too_many_requests, "Too many failed logins, try again in a minute.");
       return false;
     }
@@ -678,14 +731,14 @@ namespace confighttp {
 
     const auto &rawAuth = auth->second;
     if (!rawAuth.starts_with("Basic "sv)) {
-      record_login_failure(address);
+      record_login_failure(throttle_key, rawAuth);
       return false;
     }
     auto authData = SimpleWeb::Crypto::Base64::decode(rawAuth.substr("Basic "sv.length()));
 
     const auto index = static_cast<int>(authData.find(':'));
     if (index >= authData.size() - 1) {
-      record_login_failure(address);
+      record_login_failure(throttle_key, rawAuth);
       return false;
     }
 
@@ -693,11 +746,13 @@ namespace confighttp {
     const auto password = authData.substr(index + 1);
 
     if (const auto hash = util::hex(crypto::hash(password + config::sunshine.salt)).to_string(); !boost::iequals(username, config::sunshine.username) || hash != config::sunshine.password) {
-      record_login_failure(address);
+      if (username != logout_username) {
+        record_login_failure(throttle_key, rawAuth);
+      }
       return false;
     }
 
-    clear_login_failures(address);
+    clear_login_failures(throttle_key);
     fg.disable();
     return true;
   }
@@ -2533,6 +2588,8 @@ namespace confighttp {
     server.config.reuse_address = true;
     server.config.address = net::get_bind_address(address_family);
     server.config.port = port_https;
+    // A PIN check waits up to ping_timeout for the client; a second thread keeps the rest of the UI answering meanwhile.
+    server.config.thread_pool_size = 2;
 
     const auto display_addr = net::get_bind_address_url_host();
 

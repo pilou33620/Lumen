@@ -208,8 +208,9 @@ namespace platf::virtualhid {
    * @param context Input context.
    * @param nr Gamepad slot index.
    * @param state Sunshine gamepad state.
+   * @return False when the device is gone for good and should be replaced.
    */
-  void gamepad_update(input_context_t &context, int nr, const gamepad_state_t &state);
+  bool gamepad_update(input_context_t &context, int nr, const gamepad_state_t &state);
 
   /**
    * @brief Submit a gamepad touch event.

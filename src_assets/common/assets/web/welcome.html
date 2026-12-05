@@ -106,7 +106,16 @@
               }
             });
           } else {
-            this.error = "Internal Server Error";
+            // Show the server's reason (password mismatch, lockout, setup refused) instead of a generic error.
+            r.text().then((text) => {
+              let message = text;
+              try {
+                message = JSON.parse(text).error ?? text;
+              } catch (e) {
+                console.debug("password: error body is not JSON", e);
+              }
+              this.error = message || `HTTP ${r.status}`;
+            });
           }
         });
       },

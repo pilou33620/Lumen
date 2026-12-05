@@ -416,6 +416,11 @@ namespace platf {
         [guard release];
       });
 
+      // A session that ends while the display is still being looked for makes the guarded pull fail.
+      sc_capture.shouldAbortStart = ^BOOL {
+        std::shared_ptr<img_t> probe_img;
+        return ![guard pullImage:&probe_img];
+      };
       auto signal = [sc_capture captureVideo:^(CMSampleBufferRef sampleBuffer) {
         std::shared_ptr<img_t> img_out;
         if (![guard pullImage:&img_out]) {
@@ -429,6 +434,7 @@ namespace platf {
         }
         return true;
       } audioCallback:nil];
+      sc_capture.shouldAbortStart = nil;  // releases the guard it captured
 
       if (!signal) {
         BOOST_LOG(error) << "SCCapture failed to start video capture"sv;
@@ -580,7 +586,7 @@ namespace platf {
 
   // ── Display factory ─────────────────────────────────────────────────
 
-  std::shared_ptr<display_t> display(platf::mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
+  static std::shared_ptr<display_t> make_display(platf::mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
     if (hwdevice_type != platf::mem_type_e::system && hwdevice_type != platf::mem_type_e::videotoolbox) {
       BOOST_LOG(error) << "Could not initialize display with the given hw device type."sv;
       return nullptr;
@@ -676,16 +682,26 @@ namespace platf {
     return disp;
   }
 
+  std::shared_ptr<display_t> display(platf::mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
+    // Called on long-lived threads (nvhttp's encoder probe, the capture thread) that have no
+    // autorelease pool, so the temporary objects would otherwise pile up until the thread exits.
+    @autoreleasepool {
+      return make_display(hwdevice_type, display_name, config);
+    }
+  }
+
   std::vector<std::string> display_names(mem_type_e hwdevice_type) {
     __block std::vector<std::string> display_names;
 
-    auto display_array = [AVVideo displayNames];
+    @autoreleasepool {
+      auto display_array = [AVVideo displayNames];
 
-    display_names.reserve([display_array count]);
-    [display_array enumerateObjectsUsingBlock:^(NSDictionary *_Nonnull obj, NSUInteger idx, BOOL *_Nonnull stop) {
-      NSString *name = obj[@"name"];
-      display_names.emplace_back(name.UTF8String);
-    }];
+      display_names.reserve([display_array count]);
+      [display_array enumerateObjectsUsingBlock:^(NSDictionary *_Nonnull obj, NSUInteger idx, BOOL *_Nonnull stop) {
+        NSString *name = obj[@"name"];
+        display_names.emplace_back(name.UTF8String);
+      }];
+    }
 
     return display_names;
   }

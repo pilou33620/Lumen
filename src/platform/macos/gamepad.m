@@ -133,16 +133,36 @@
     return;
   }
 
+  const int dx = (int) (deltaX * self.mouseSensitivity);
+  const int dy = (int) (deltaY * self.mouseSensitivity);
+
+  // A mouse-moved event posted at the HID tap puts the cursor at its location, so it must carry
+  // the target point (a zero location sent the cursor to the top-left corner on every move).
+  CGEventRef current = CGEventCreate(NULL);
+  CGPoint target = current ? CGEventGetLocation(current) : CGPointZero;
+  if (current) {
+    CFRelease(current);
+  }
+  CGDirectDisplayID display = CGMainDisplayID();
+  uint32_t displayCount = 0;
+  CGGetDisplaysWithPoint(target, 1, &display, &displayCount);
+  const CGRect bounds = CGDisplayBounds(displayCount > 0 ? display : CGMainDisplayID());
+  target.x = MIN(MAX(target.x + dx, CGRectGetMinX(bounds)), CGRectGetMaxX(bounds) - 1);
+  target.y = MIN(MAX(target.y + dy, CGRectGetMinY(bounds)), CGRectGetMaxY(bounds) - 1);
+
   CGEventRef moveEvent = CGEventCreateMouseEvent(
     self.eventSource,
     kCGEventMouseMoved,
-    CGPointZero,
+    target,
     kCGMouseButtonLeft
   );
+  if (!moveEvent) {
+    return;
+  }
 
   // Set relative movement
-  CGEventSetIntegerValueField(moveEvent, kCGMouseEventDeltaX, (int) (deltaX * self.mouseSensitivity));
-  CGEventSetIntegerValueField(moveEvent, kCGMouseEventDeltaY, (int) (deltaY * self.mouseSensitivity));
+  CGEventSetIntegerValueField(moveEvent, kCGMouseEventDeltaX, dx);
+  CGEventSetIntegerValueField(moveEvent, kCGMouseEventDeltaY, dy);
 
   CGEventPost(kCGHIDEventTap, moveEvent);
   CFRelease(moveEvent);

@@ -229,6 +229,10 @@ namespace platf::macos {
       if (!event) {
         return;
       }
+      // Carry the held modifiers (Cmd/Option/Ctrl + scroll = zoom and friends); injected keys only
+      // live in the session state, the scroll event would otherwise go out with none.
+      constexpr CGEventFlags modifier_mask = kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
+      CGEventSetFlags(event, CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & modifier_mask);
       CGEventSetIntegerValueField(event, kCGScrollWheelEventIsContinuous, 1);
       CGEventSetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1, delta_y / PIXELS_PER_LINE);
       CGEventSetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2, delta_x / PIXELS_PER_LINE);

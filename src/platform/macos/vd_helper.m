@@ -343,7 +343,8 @@ int main(int argc, const char *argv[]) {
     desc.name = @"Lumax Virtual Display";
     desc.vendorID = 0xF0F0;
     desc.productID = 0x5678;
-    desc.serialNum = arc4random();
+    // Stable per mode, so each session does not register yet another display identity with WindowServer.
+    desc.serialNum = (uint32_t)(width * 10000 + height) ^ (keepHiDPI ? 0x80000000u : 0u);
     const BOOL isFourThree = (abs(width * 3 - height * 4) <= 4);
     desc.maxPixelsWide = isFourThree ? MAX((unsigned int)width, 3200u) : (unsigned int)width;
     desc.maxPixelsHigh = isFourThree ? MAX((unsigned int)height, 2400u) : (unsigned int)height;
@@ -366,6 +367,7 @@ int main(int argc, const char *argv[]) {
     [desc setDispatchQueue:dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0)];
     desc.terminationHandler = ^(id s, id d) {
       fprintf(stderr, "[vd_helper] Virtual display terminated by system\n");
+      shouldExit = 1;  // exit, so Lumen forgets this display instead of reusing a dead one
     };
 
     NSArray<CGVirtualDisplayMode *> *modes = buildDisplayModes(width, height, (double)fps, supportsTransferFunction);

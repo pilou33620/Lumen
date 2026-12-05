@@ -145,6 +145,8 @@ namespace platf {
      */
     ~sc_mic_t() override {
       if (@available(macOS 12.3, *)) {
+        // Stop explicitly: the stream may keep this object alive, so dealloc is not guaranteed to run now.
+        [sc_audio_capture stopCapture];
         [sc_audio_capture release];
       }
     }

@@ -233,6 +233,25 @@ INSTANTIATE_TEST_SUITE_P(
 /**
  * @brief An unrecognised value keeps the dynamic range already in effect rather than resetting it.
  */
+/**
+ * @brief vt_software feeds two fields from one key, so "forced" must set both.
+ */
+TEST(VideotoolboxSoftwareConfig, ForcedAllowsAndRequiresSoftware) {
+  const config::video_t original_video = config::video;
+  const decltype(config::modified_config_settings) original_modified_config_settings = config::modified_config_settings;
+
+  config::apply_config_for_test("vt_software = forced\n"sv);
+  EXPECT_EQ(1, config::video.vt.vt_allow_sw);
+  EXPECT_EQ(1, config::video.vt.vt_require_sw);
+
+  config::apply_config_for_test("vt_software = allowed\n"sv);
+  EXPECT_EQ(1, config::video.vt.vt_allow_sw);
+  EXPECT_EQ(0, config::video.vt.vt_require_sw);
+
+  config::video = original_video;
+  config::modified_config_settings = original_modified_config_settings;
+}
+
 TEST(MacosHdrCaptureConfig, KeepsTheDynamicRangeAlreadyInEffect) {
   const config::video_t original_video = config::video;
   const decltype(config::modified_config_settings) original_modified_config_settings = config::modified_config_settings;

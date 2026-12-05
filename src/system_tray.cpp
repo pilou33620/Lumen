@@ -44,6 +44,7 @@
 
     #include <CoreFoundation/CoreFoundation.h>
     #include <dispatch/dispatch.h>
+    #include <pthread.h>
   #endif
 
   // standard includes
@@ -114,6 +115,26 @@ namespace system_tray {
       static std::mutex mutex;
       return mutex;
     }
+
+  #ifdef __APPLE__
+    /**
+     * @brief Lock tray_state_mutex from the main thread without deadlocking.
+     *
+     * Its holder may be inside tray_update(), waiting for the main thread to apply the change
+     * (Qt BlockingQueuedConnection). Blocking here would freeze both, so keep the main run loop
+     * turning, which delivers that queued change, until the lock is free.
+     *
+     * @return The held lock.
+     */
+    std::unique_lock<std::mutex> lock_tray_state_on_main() {
+      std::unique_lock lock(tray_state_mutex(), std::try_to_lock);
+      while (!lock.owns_lock()) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+        lock.try_lock();
+      }
+      return lock;
+    }
+  #endif
 
     /**
      * @brief Access the owned tray worker thread.
@@ -488,7 +509,7 @@ namespace system_tray {
 
     // The click already closed the menu, so republishing it here is safe: rebuilding a
     // menu while it is open would close it under the user.
-    const std::scoped_lock lock(tray_state_mutex());
+    const auto lock = lock_tray_state_on_main();
     if (tray_initialized_state().load()) {
       fill_permission_menu(permission_menu);
       tray_update(&tray);
@@ -529,7 +550,7 @@ namespace system_tray {
     }
 
     // The click already closed the menu, so rebuilding it here is safe.
-    const std::scoped_lock lock(tray_state_mutex());
+    const auto lock = lock_tray_state_on_main();
     if (tray_initialized_state().load()) {
       fill_permission_menu(permission_menu);
       tray_update(&tray);
@@ -1022,7 +1043,12 @@ namespace system_tray {
     worker.request_stop();
 
     {
+  #ifdef __APPLE__
+      // The quit and restart items reach here on the main thread (exit_sunshine raises SIGINT there).
+      auto lock = pthread_main_np() ? lock_tray_state_on_main() : std::unique_lock(tray_state_mutex());
+  #else
       const std::scoped_lock lock(tray_state_mutex());
+  #endif
       if (tray_initialized_state().exchange(false)) {
   #ifdef __APPLE__
         platf::ignore_quit_requests();

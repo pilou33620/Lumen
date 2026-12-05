@@ -27,6 +27,7 @@ extern "C" {
 #include "input.h"
 #include "logging.h"
 #include "network.h"
+#include "platform/common.h"
 #include "rtsp.h"
 #include "stream.h"
 #include "sync.h"
@@ -608,6 +609,12 @@ namespace rtsp_stream {
           auto discarded = launch_event.pop(0s);
           if (discarded) {
             BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+#ifdef __APPLE__
+            if (session_count() == 0) {
+              // The client never connected: release the virtual display /launch created for it.
+              platf::streaming_will_stop();
+            }
+#endif
           }
         }
       });
