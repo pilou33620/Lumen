@@ -49,7 +49,8 @@ typedef void (^AudioSampleCallbackBlock)(CMSampleBufferRef);
 
 @property (nonatomic, copy) VideoFrameCallbackBlock videoCallback;
 @property (nonatomic, copy) AudioSampleCallbackBlock audioCallback;
-@property (nonatomic, strong) dispatch_semaphore_t captureSignal;
+/// Atomic: the delegate reads it on a ScreenCaptureKit queue while stopCapture clears it.
+@property (strong) dispatch_semaphore_t captureSignal;
 @property (nonatomic, assign) BOOL stopping;
 /// Polled on the capture thread while a capture start waits for its display; YES abandons the start
 /// (the session ended), so ending a session never waits for the display retries.

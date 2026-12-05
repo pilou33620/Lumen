@@ -5,6 +5,8 @@
  */
 #import "gamepad.h"
 
+#import <os/lock.h>
+
 // Gamepad button bit flags (matching Moonlight/Sunshine protocol)
 #define BUTTON_DPAD_UP 0x0001  ///< Dpad up input constant.
 #define BUTTON_DPAD_DOWN 0x0002  ///< Dpad down input constant.
@@ -22,7 +24,17 @@
 #define BUTTON_X 0x4000  ///< X input constant.
 #define BUTTON_Y 0x8000  ///< Y input constant.
 
-@implementation MacOSGamepad
+/// Moonlight sends stick values only when they change, so a held stick is replayed at this rate.
+static const uint64_t kMouseTickHz = 120;
+
+@implementation MacOSGamepad {
+  os_unfair_lock _mouseLock;  ///< Guards the fields below between the input thread and the timer.
+  dispatch_source_t _mouseTimer;  ///< Exists only while the left stick is outside its deadzone.
+  float _mouseX;  ///< Normalized stick x, deadzone applied.
+  float _mouseY;  ///< Normalized stick y, deadzone applied.
+  float _carryX;  ///< Sub-pixel x remainder kept between ticks.
+  float _carryY;  ///< Sub-pixel y remainder kept between ticks.
+}
 
 + (BOOL)isAvailable {
   // Keyboard/mouse emulation is always available
@@ -124,18 +136,67 @@
 }
 
 /**
- * @brief Move mouse for the macOS controller.
- * @param deltaX Delta x.
- * @param deltaY Delta y.
+ * @brief Store the left stick and start or stop the timer that moves the cursor.
+ * @param x Normalized x, deadzone applied.
+ * @param y Normalized y, deadzone applied.
  */
-- (void)moveMouse:(float)deltaX deltaY:(float)deltaY {
-  if (fabs(deltaX) < 0.01f && fabs(deltaY) < 0.01f) {
+- (void)setMouseStickX:(float)x y:(float)y {
+  dispatch_source_t stale = nil;
+  os_unfair_lock_lock(&_mouseLock);
+  _mouseX = x;
+  _mouseY = y;
+  const BOOL moving = x != 0 || y != 0;
+  if (moving && !_mouseTimer) {
+    _mouseTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0));
+    if (_mouseTimer) {
+      dispatch_source_set_timer(_mouseTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / kMouseTickHz, NSEC_PER_MSEC);
+      // The handler retains self until the source is cancelled; disconnect cancels it before release.
+      dispatch_source_set_event_handler(_mouseTimer, ^{
+        [self mouseTick];
+      });
+      dispatch_resume(_mouseTimer);
+    }
+  } else if (!moving && _mouseTimer) {
+    stale = _mouseTimer;
+    _mouseTimer = nil;
+    _carryX = 0;
+    _carryY = 0;
+  }
+  os_unfair_lock_unlock(&_mouseLock);
+  if (stale) {
+    dispatch_source_cancel(stale);
+    dispatch_release(stale);
+  }
+}
+
+/**
+ * @brief Move the cursor by one timer tick of the held stick.
+ */
+- (void)mouseTick {
+  if (!self.isConnected) {
     return;
   }
+  // mouseSensitivity is pixels per 1/60 s at full deflection.
+  const float step = self.mouseSensitivity * 60.0f / (float) kMouseTickHz;
+  os_unfair_lock_lock(&_mouseLock);
+  const float fx = _mouseX * step + _carryX;
+  const float fy = -_mouseY * step + _carryY;  // stick up is positive, screen y grows downward
+  const int dx = (int) fx;
+  const int dy = (int) fy;
+  _carryX = fx - dx;
+  _carryY = fy - dy;
+  os_unfair_lock_unlock(&_mouseLock);
+  if (dx != 0 || dy != 0) {
+    [self moveMouseByX:dx y:dy];
+  }
+}
 
-  const int dx = (int) (deltaX * self.mouseSensitivity);
-  const int dy = (int) (deltaY * self.mouseSensitivity);
-
+/**
+ * @brief Post a cursor move, as a drag while a trigger holds a mouse button.
+ * @param dx Pixels to the right.
+ * @param dy Pixels downward.
+ */
+- (void)moveMouseByX:(int)dx y:(int)dy {
   // A mouse-moved event posted at the HID tap puts the cursor at its location, so it must carry
   // the target point (a zero location sent the cursor to the top-left corner on every move).
   CGEventRef current = CGEventCreate(NULL);
@@ -150,20 +211,21 @@
   target.x = MIN(MAX(target.x + dx, CGRectGetMinX(bounds)), CGRectGetMaxX(bounds) - 1);
   target.y = MIN(MAX(target.y + dy, CGRectGetMinY(bounds)), CGRectGetMaxY(bounds) - 1);
 
-  CGEventRef moveEvent = CGEventCreateMouseEvent(
-    self.eventSource,
-    kCGEventMouseMoved,
-    target,
-    kCGMouseButtonLeft
-  );
+  // Triggers are read from the input thread's last update; a one-tick lag is harmless.
+  CGEventType type = kCGEventMouseMoved;
+  CGMouseButton button = kCGMouseButtonLeft;
+  if (self.rightTrigger > 127) {
+    type = kCGEventLeftMouseDragged;
+  } else if (self.leftTrigger > 127) {
+    type = kCGEventRightMouseDragged;
+    button = kCGMouseButtonRight;
+  }
+  CGEventRef moveEvent = CGEventCreateMouseEvent(self.eventSource, type, target, button);
   if (!moveEvent) {
     return;
   }
-
-  // Set relative movement
   CGEventSetIntegerValueField(moveEvent, kCGMouseEventDeltaX, dx);
   CGEventSetIntegerValueField(moveEvent, kCGMouseEventDeltaY, dy);
-
   CGEventPost(kCGHIDEventTap, moveEvent);
   CFRelease(moveEvent);
 }
@@ -279,17 +341,13 @@
   float leftX = [self normalizeStickValue:lsX];
   float leftY = [self normalizeStickValue:lsY];
 
-  if (fabs(leftX) > self.leftStickDeadzone || fabs(leftY) > self.leftStickDeadzone) {
-    // Apply deadzone
-    if (fabs(leftX) <= self.leftStickDeadzone) {
-      leftX = 0;
-    }
-    if (fabs(leftY) <= self.leftStickDeadzone) {
-      leftY = 0;
-    }
-
-    [self moveMouse:leftX deltaY:leftY];
+  if (fabs(leftX) <= self.leftStickDeadzone) {
+    leftX = 0;
   }
+  if (fabs(leftY) <= self.leftStickDeadzone) {
+    leftY = 0;
+  }
+  [self setMouseStickX:leftX y:leftY];
 
   self.leftStickX = lsX;
   self.leftStickY = lsY;

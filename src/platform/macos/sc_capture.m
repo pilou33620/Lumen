@@ -115,15 +115,13 @@ API_AVAILABLE(macos(12.3))
             dispatch_semaphore_signal(initSemaphore);
         }];
 
-        const long timedOut = dispatch_semaphore_wait(initSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        dispatch_semaphore_wait(initSemaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
         dispatch_release(initSemaphore);  // a late completion still holds it through its block
 
         if (!initSuccess) {
-            // Manual retain/release: a failed init owns self. After a timeout the late completion
-            // still writes to self, so that rare case keeps the object alive on purpose.
-            if (!timedOut) {
-                [self release];
-            }
+            // Manual retain/release: a failed init owns self. A late completion is still safe: the
+            // copied block retained self, so the object lives until that block is done with it.
+            [self release];
             return nil;
         }
     }
@@ -294,10 +292,10 @@ API_AVAILABLE(macos(12.3))
         self.stopping = NO;  // Reset stopping flag for new capture cycle
         self.videoCallback = videoCallback;
         self.audioCallback = audioCallback;
-        // shortcut: the creation reference is kept on purpose (one tiny semaphore per capture start).
-        // display.mm waits on it without retaining it and didStopWithError reads it from another queue,
-        // so releasing it here would let stopCapture free it under them. Fix both before releasing.
-        self.captureSignal = dispatch_semaphore_create(0);
+        // The property owns it; display.mm retains the returned semaphore for as long as it waits.
+        dispatch_semaphore_t signal = dispatch_semaphore_create(0);
+        self.captureSignal = signal;
+        dispatch_release(signal);
 
         SCDisplay *display = [self findDisplayWithIDRetrying:self.displayID];
         if (!display) {
@@ -416,7 +414,7 @@ API_AVAILABLE(macos(12.3))
             return nil;
         }
 
-        return self.captureSignal;
+        return signal;
     }
 }
 
@@ -440,8 +438,9 @@ API_AVAILABLE(macos(12.3))
             self.stream = nil;
         }
 
-        if (self.captureSignal) {
-            dispatch_semaphore_signal(self.captureSignal);
+        // The ivar, not the atomic getter, which would autorelease on a thread without a pool.
+        if (_captureSignal) {
+            dispatch_semaphore_signal(_captureSignal);
             self.captureSignal = nil;
         }
 
@@ -486,8 +485,11 @@ API_AVAILABLE(macos(12.3))
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     NSLog(@"[SCCapture] Stream stopped with error: %@", error.localizedDescription);
-    if (self.captureSignal) {
-        dispatch_semaphore_signal(self.captureSignal);
+    // The atomic getter hands back a retained, autoreleased copy, so it stays valid here even if
+    // stopCapture clears the property meanwhile (ScreenCaptureKit queues drain their own pool).
+    dispatch_semaphore_t signal = self.captureSignal;
+    if (signal) {
+        dispatch_semaphore_signal(signal);
     }
 }
 

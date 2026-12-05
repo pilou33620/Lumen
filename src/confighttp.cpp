@@ -613,6 +613,10 @@ namespace confighttp {
     int global_login_failures = 0;
     std::chrono::steady_clock::time_point global_failures_since;
     std::chrono::steady_clock::time_point global_blocked_until;
+    /// Addresses that logged in successfully: someone guessing from elsewhere cannot lock them out.
+    /// shortcut: kept in memory only, so a restart forgets them until their next login.
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> trusted_logins;
+    constexpr auto trusted_login_lifetime = std::chrono::hours(24 * 30);
 
     /**
      * @brief Throttle key of a request: its IPv4 address, or its IPv6 /64, which one device can fill with addresses.
@@ -665,8 +669,11 @@ namespace confighttp {
     bool login_blocked(const std::string &key, bool from_this_computer) {
       const auto now = std::chrono::steady_clock::now();
       const std::scoped_lock lock(login_failures_mutex);
-      // The global block never locks out the Mac itself, so the owner can always log in locally.
-      if (!from_this_computer && now < global_blocked_until) {
+      // The global block never locks out the Mac itself or a device that already logged in, so the
+      // owner keeps access while someone else guesses from other addresses.
+      const auto trusted = trusted_logins.find(key);
+      const bool is_trusted = trusted != trusted_logins.end() && now - trusted->second < trusted_login_lifetime;
+      if (!from_this_computer && !is_trusted && now < global_blocked_until) {
         return true;
       }
       const auto it = login_failures.find(key);
@@ -674,8 +681,13 @@ namespace confighttp {
     }
 
     void clear_login_failures(const std::string &key) {
+      const auto now = std::chrono::steady_clock::now();
       const std::scoped_lock lock(login_failures_mutex);
       login_failures.erase(key);
+      std::erase_if(trusted_logins, [&now](const auto &entry) {
+        return now - entry.second >= trusted_login_lifetime;
+      });
+      trusted_logins[key] = now;
     }
   }  // namespace
 
@@ -2590,6 +2602,20 @@ namespace confighttp {
     server.config.port = port_https;
     // A PIN check waits up to ping_timeout for the client; a second thread keeps the rest of the UI answering meanwhile.
     server.config.thread_pool_size = 2;
+    // The handlers were written for a single thread (config and apps files are rewritten in place), so
+    // every handler but the PIN check still runs one at a time, as before.
+    static std::mutex handlers_mutex;
+    for (auto &[path, methods] : server.resource) {
+      for (auto &[method, handler] : methods) {
+        if (path.str == "^/api/pin$" && method == "POST") {  // path is SimpleWeb::regex_orderable
+          continue;
+        }
+        handler = [serialized = std::move(handler)](auto response, auto request) {
+          const std::scoped_lock lock(handlers_mutex);
+          serialized(std::move(response), std::move(request));
+        };
+      }
+    }
 
     const auto display_addr = net::get_bind_address_url_host();
 

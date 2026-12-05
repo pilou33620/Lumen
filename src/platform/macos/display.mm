@@ -440,6 +440,11 @@ namespace platf {
         BOOST_LOG(error) << "SCCapture failed to start video capture"sv;
         return capture_e::error;
       }
+      // stopCapture releases the capture's own reference while this loop may still wait on it.
+      dispatch_retain(signal);
+      auto signal_release = util::fail_guard([signal]() {
+        dispatch_release(signal);
+      });
 
       // Poll with timeout instead of waiting forever, so the capture thread
       // can respond to session shutdown or cursor toggle without reconnecting.
