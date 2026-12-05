@@ -1580,13 +1580,13 @@ supported on the current platform.
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            disabled
+            enabled
             @endcode</td>
     </tr>
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
-            virtual_display_hidpi = enabled
+            virtual_display_hidpi = disabled
             @endcode</td>
     </tr>
 </table>
@@ -1601,13 +1601,13 @@ supported on the current platform.
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            enabled
+            disabled
             @endcode</td>
     </tr>
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
-            virtual_display_persist = disabled
+            virtual_display_persist = enabled
             @endcode</td>
     </tr>
 </table>

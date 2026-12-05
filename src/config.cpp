@@ -830,8 +830,8 @@ namespace config {
     "enabled"s,  // virtual_display
     {},  // virtual_display_resolution
     0,  // virtual_display_fps
-    false,  // virtual_display_hidpi
-    true,  // virtual_display_persist
+    true,  // virtual_display_hidpi
+    false,  // virtual_display_persist
     true,  // drop_stale_frames_macos
     true,  // show_cursor
 
