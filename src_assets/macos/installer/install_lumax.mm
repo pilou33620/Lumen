@@ -469,9 +469,22 @@ int main(int argc, const char *argv[]) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 
     NSString *const bundle_path = [[NSBundle mainBundle] bundlePath];
-    NSString *const mount_root = [bundle_path stringByDeletingLastPathComponent];
-    NSString *const source_path = [[mount_root stringByAppendingPathComponent:kPayloadSubdir]
+    NSString *mount_root = [bundle_path stringByDeletingLastPathComponent];
+    NSString *source_path = [[mount_root stringByAppendingPathComponent:kPayloadSubdir]
       stringByAppendingPathComponent:kAppBundleName];
+
+    // A quarantined DMG makes macOS run this installer from a randomized translocation folder,
+    // so the payload is not next to it: look for it on the mounted volumes instead.
+    if (![[NSFileManager defaultManager] fileExistsAtPath:source_path]) {
+      for (NSURL *volume in [[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:nil options:NSVolumeEnumerationSkipHiddenVolumes]) {
+        NSString *const candidate = [[volume.path stringByAppendingPathComponent:kPayloadSubdir] stringByAppendingPathComponent:kAppBundleName];
+        if ([volume.path hasPrefix:@"/Volumes/"] && [[NSFileManager defaultManager] fileExistsAtPath:candidate]) {
+          mount_root = volume.path;
+          source_path = candidate;
+          break;
+        }
+      }
+    }
     NSString *const target_path = [kApplicationsDir stringByAppendingPathComponent:kAppBundleName];
 
     if (![[NSFileManager defaultManager] fileExistsAtPath:source_path]) {
