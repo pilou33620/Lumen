@@ -10,6 +10,7 @@ extern "C" {
 }
 
 // standard includes
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <format>
@@ -1078,6 +1079,30 @@ namespace rtsp_stream {
    * @param session Active streaming or pairing session for the request.
    * @param req Parsed RTSP request being handled.
    */
+  /**
+   * @brief Whether the packetsize limit applies to this client: Tailscale, WAN, or an unknown peer.
+   */
+  static bool packet_limit_applies(const tcp::socket &sock) {
+    boost::system::error_code ec;
+    const auto endpoint = sock.remote_endpoint(ec);
+    if (ec) {
+      return true;
+    }
+    const auto addr = net::normalize_address(endpoint.address());
+    if (addr.is_v4()) {
+      if ((addr.to_v4().to_uint() & 0xFFC00000U) == 0x64400000U) {  // 100.64.0.0/10
+        return true;
+      }
+    } else {
+      const auto bytes = addr.to_v6().to_bytes();
+      constexpr std::array<unsigned char, 6> tailscale_v6 {0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0};
+      if (std::equal(tailscale_v6.begin(), tailscale_v6.end(), bytes.begin())) {
+        return true;
+      }
+    }
+    return net::from_address(addr.to_string()) == net::WAN;
+  }
+
   void cmd_announce(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
     OPTION_ITEM option {};
 
@@ -1172,8 +1197,10 @@ namespace rtsp_stream {
         config.encryptionFlagsEnabled |= SS_ENC_AUDIO;
       }
 
-      // Limit the packetsize to avoid fragmentation with clients that cannot configure this value
-      if (config::stream.packetsize && config::stream.packetsize < config.packetsize) {
+      // Limit the packetsize to avoid fragmentation with clients that cannot configure this value.
+      // Only tunnels and WAN need it: Tailscale (WireGuard, 1280 MTU) uses 100.64.0.0/10 and
+      // fd7a:115c:a1e0::/48, which clients treat as local; a plain LAN keeps the client's size.
+      if (config::stream.packetsize && config::stream.packetsize < config.packetsize && packet_limit_applies(sock)) {
         if (config::stream.packetsize < config::PACKETSIZE_MIN || config::stream.packetsize > config::PACKETSIZE_MAX) {
           BOOST_LOG(warning) << "packetsize range: ["sv << config::PACKETSIZE_MIN << "-"sv << config::PACKETSIZE_MAX
                              << "] invalid value: "sv << config::stream.packetsize;

@@ -166,6 +166,9 @@ namespace platf {
             UInt32 actualOutputBytes = outputFrameCount * clientChannels * sizeof(float);
             TPCircularBufferProduceBytes(&avAudio->audioSampleBuffer, procData->conversionBuffer, actualOutputBytes);
             didWriteData = true;
+          } else if (converterStatus == kConverterInputExhausted) {
+            // The resampler kept this short input for its next output: queue nothing, not even silence.
+            didWriteData = true;
           } else {
             // Never queue unconverted samples: they carry a different sample rate or channel
             // count than the consumer expects, so writing them corrupts the interleaving. Leaving

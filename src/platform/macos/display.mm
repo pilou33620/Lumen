@@ -904,6 +904,7 @@ namespace platf {
 
       // Poll with timeout instead of waiting forever, so the capture thread
       // can respond to session shutdown or cursor toggle without reconnecting.
+      bool session_ending = false;
       std::uint64_t reported_idle_skips {};
       std::uint64_t reported_stale_drops {};
       auto next_idle_report = std::chrono::steady_clock::now() + idle_report_interval;
@@ -953,6 +954,7 @@ namespace platf {
         std::shared_ptr<img_t> probe_img;
         if (![guard pullImage:&probe_img]) {
           [sc_capture stopCapture];
+          session_ending = true;
           break;
         }
       }
@@ -960,7 +962,7 @@ namespace platf {
       // Always stop the stream before returning so that no new frame callback can be scheduled
       // once the capture thread's callbacks go out of scope. stopCapture is idempotent.
       [sc_capture stopCapture];
-      if (sc_capture.streamFailed) {
+      if (sc_capture.streamFailed && !session_ending) {
         // Reinitialize instead of ending every session: the display was likely recreated or removed.
         BOOST_LOG(warning) << "ScreenCaptureKit stopped the stream, reinitializing the capture"sv;
         return capture_e::reinit;

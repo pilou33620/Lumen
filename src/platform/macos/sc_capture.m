@@ -156,6 +156,14 @@ API_AVAILABLE(macos(12.3))
     os_unfair_lock_unlock(&_stateLock);
 }
 
+- (BOOL)stopping {
+    // Read outside @synchronized by deliverVideoSample, so under the same lock as the setter.
+    os_unfair_lock_lock(&_stateLock);
+    BOOL stopping = _stopping;
+    os_unfair_lock_unlock(&_stateLock);
+    return stopping;
+}
+
 - (void)setStopping:(BOOL)stopping {
     os_unfair_lock_lock(&_stateLock);
     _stopping = stopping;
@@ -503,7 +511,13 @@ API_AVAILABLE(macos(12.3))
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     NSLog(@"[SCCapture] Stream stopped with error: %@", error.localizedDescription);
-    self.streamFailed = YES;
+    if (stream != self.stream) {
+        return;  // a late stop from a stream this object has already replaced
+    }
+    // Stopped from the menu bar sharing indicator: end the session as before rather than restart.
+    if (!([error.domain isEqualToString:SCStreamErrorDomain] && error.code == SCStreamErrorUserStopped)) {
+        self.streamFailed = YES;
+    }
     // The atomic getter hands back a retained, autoreleased copy, so it stays valid here even if
     // stopCapture clears the property meanwhile (ScreenCaptureKit queues drain their own pool).
     dispatch_semaphore_t signal = self.captureSignal;

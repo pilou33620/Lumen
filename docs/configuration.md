@@ -2019,6 +2019,8 @@ supported on the current platform.
         <td>Description</td>
         <td colspan="2">
             Limit the packetsize to avoid fragmentation on a low MTU link.
+            Lumax applies it only to Tailscale addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) and WAN
+            clients: on a plain LAN the client keeps its own, larger packet size.
             @note{This helps avoid packet loss and micro-stutter on a layer 2 VPN with
             clients that cannot configure this value, e.g. Moonlight for Android/iOS.
             }
