@@ -31,7 +31,7 @@ namespace platf {
   using namespace std::literals;
 
   /**
-   * @brief Zero-fill every plane of a locked CoreVideo pixel buffer.
+   * @brief Fill a locked CoreVideo pixel buffer with black.
    *
    * @param buffer Pixel buffer that is already locked for writing.
    */
@@ -45,8 +45,23 @@ namespace platf {
 
     for (auto plane = 0u; plane < plane_count; ++plane) {
       auto size = (std::size_t) CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) * (std::size_t) CVPixelBufferGetHeightOfPlane(buffer, plane);
-      std::memset(CVPixelBufferGetBaseAddressOfPlane(buffer, plane), 0, size);
+      // Zero chroma is green in NV12/P010: neutral chroma is the mid value (0x80, or 0x8080 for P010).
+      std::memset(CVPixelBufferGetBaseAddressOfPlane(buffer, plane), plane == 0 ? 0 : 0x80, size);
     }
+  }
+
+  /**
+   * @brief Whether the console session shows the lock screen, which ScreenCaptureKit cannot capture.
+   */
+  static bool screen_locked() {
+    CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+    if (!session) {
+      return false;
+    }
+    const auto locked = (CFBooleanRef) CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
+    const bool result = locked && CFGetTypeID(locked) == CFBooleanGetTypeID() && CFBooleanGetValue(locked);
+    CFRelease(session);
+    return result;
   }
 
   /**
@@ -416,6 +431,9 @@ namespace platf {
         [guard release];
       });
 
+      if (screen_locked()) {
+        BOOST_LOG(warning) << "macOS screen is locked: ScreenCaptureKit cannot capture the lock screen, so the stream stays black until the session is unlocked (the password can be typed blind)"sv;
+      }
       // A session that ends while the display is still being looked for makes the guarded pull fail.
       sc_capture.shouldAbortStart = ^BOOL {
         std::shared_ptr<img_t> probe_img;
