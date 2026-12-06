@@ -126,3 +126,8 @@ target_link_libraries(lumen_lock_helper PRIVATE
         "-framework SystemConfiguration")
 set_target_properties(lumen_lock_helper PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# An embedded Info.plist gives the bare daemon binary a bundle identifier: macOS keys screen capture
+# approvals by it, and without one it asks again for every lock screen capture.
+set(LUMEN_LOCK_HELPER_PLIST_FILE "${CMAKE_BINARY_DIR}/lock_helper_Info.plist")
+configure_file("${SUNSHINE_SOURCE_ASSETS_DIR}/macos/build/lock_helper_Info.plist.in" "${LUMEN_LOCK_HELPER_PLIST_FILE}" @ONLY)
+target_link_options(lumen_lock_helper PRIVATE LINKER:-sectcreate,__TEXT,__info_plist,${LUMEN_LOCK_HELPER_PLIST_FILE})

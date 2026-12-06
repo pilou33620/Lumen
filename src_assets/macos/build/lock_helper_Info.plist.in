@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>@PROJECT_FQDN@.lockscreen</string>
+  <key>CFBundleName</key>
+  <string>@MACOS_APP_NAME@ Lock Screen</string>
+  <key>CFBundleDisplayName</key>
+  <string>@MACOS_APP_NAME@ Lock Screen</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@PROJECT_VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@PROJECT_VERSION@</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>@MACOS_APP_NAME@ captures the lock screen so Moonlight can show it while the Mac is locked.</string>
+</dict>
+</plist>
