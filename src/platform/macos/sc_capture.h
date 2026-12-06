@@ -52,6 +52,8 @@ typedef void (^AudioSampleCallbackBlock)(CMSampleBufferRef);
 /// Atomic: the delegate reads it on a ScreenCaptureKit queue while stopCapture clears it.
 @property (strong) dispatch_semaphore_t captureSignal;
 @property (nonatomic, assign) BOOL stopping;
+/// Set when ScreenCaptureKit stopped the stream itself (display gone, system stop), not stopCapture.
+@property (atomic, assign) BOOL streamFailed;
 /// Polled on the capture thread while a capture start waits for its display; YES abandons the start
 /// (the session ended), so ending a session never waits for the display retries.
 @property (nonatomic, copy) BOOL (^shouldAbortStart)(void);

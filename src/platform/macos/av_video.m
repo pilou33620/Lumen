@@ -126,7 +126,10 @@
     dispatch_semaphore_t signal = dispatch_semaphore_create(0);
 
     [self.videoOutputs setObject:videoOutput forKey:videoConnection];
-    [self.captureCallbacks setObject:frameCallback forKey:videoConnection];
+    // MRC: retaining a stack block does not copy it, so the map must hold a heap copy.
+    FrameCallbackBlock heapCallback = [frameCallback copy];
+    [self.captureCallbacks setObject:heapCallback forKey:videoConnection];
+    [heapCallback release];
     [self.captureSignals setObject:signal forKey:videoConnection];
 
     [self.session startRunning];
@@ -142,10 +145,16 @@
   if (++frameCount <= 3 || frameCount % 300 == 0) {
     NSLog(@"[AVVideo] Frame %d received from display %u", frameCount, self.displayID);
   }
-  FrameCallbackBlock callback = [self.captureCallbacks objectForKey:connection];
+  // capture: and stopCapture mutate the map on other threads.
+  FrameCallbackBlock callback = nil;
+  @synchronized(self) {
+    callback = [[self.captureCallbacks objectForKey:connection] retain];
+  }
 
   if (callback != nil) {
-    if (!callback(sampleBuffer)) {
+    const bool keepCapturing = callback(sampleBuffer);
+    [callback release];
+    if (!keepCapturing) {
       @synchronized(self) {
         [self.session stopRunning];
         [self.captureCallbacks removeObjectForKey:connection];

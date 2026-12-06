@@ -298,7 +298,7 @@ TEST_F(AVAudioTest, AudioConverterInputProcNoMoreData) {
     AudioConverterRef dummyConverter = nullptr;
     OSStatus result = platf::audioConverterComplexInputProc(dummyConverter, &requestedPackets, &bufferList, nullptr, &inputInfo);
 
-    EXPECT_EQ(result, noErr);
+    EXPECT_EQ(result, platf::kConverterInputExhausted);  // noErr would end the converter's stream
     EXPECT_EQ(requestedPackets, 0);  // Should return 0 packets when no more data
 
     free(testData);

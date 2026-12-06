@@ -2988,11 +2988,12 @@ namespace video {
       std::shared_ptr<platf::display_t> display;
       {
         auto lg = ref->display_wp.lock();
-        if (ref->display_wp->expired()) {
-          continue;
-        }
-
         display = ref->display_wp->lock();
+      }
+      if (!display) {
+        // Without this pause the high-priority encode thread spins a core while the display is created.
+        std::this_thread::sleep_for(1ms);
+        continue;
       }
 
       auto &encoder = *chosen_encoder;

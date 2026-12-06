@@ -2293,14 +2293,14 @@ namespace input {
       }
 
       // Pop off the first entry, which we will send
-      entry = input->input_queue.front();
+      entry = std::move(input->input_queue.front());
       payload = (PNV_INPUT_HEADER) entry.data();
       input->input_queue.pop_front();
 
       // Try to batch with remaining items on the queue
       auto i = input->input_queue.begin();
       while (i != input->input_queue.end()) {
-        auto batchable_entry = *i;
+        auto &batchable_entry = *i;  // batch() only writes the destination
         auto batchable_payload = (PNV_INPUT_HEADER) batchable_entry.data();
 
         auto batch_result = batch(payload, batchable_payload);
@@ -2481,7 +2481,8 @@ namespace input {
    */
   void reset(std::shared_ptr<input_t> &input) {
     task_pool.cancel(key_press_repeat_id);
-    task_pool.cancel(input->mouse_left_button_timeout);
+    // The delayed left release is left to run: mouse_press already reads released, so
+    // reset_mouse_buttons() would not release the button and it would stay held on the host.
 
     // Ensure input is synchronous, by using the task_pool
     task_pool.push(reset_input_state, input);

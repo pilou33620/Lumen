@@ -960,6 +960,11 @@ namespace platf {
       // Always stop the stream before returning so that no new frame callback can be scheduled
       // once the capture thread's callbacks go out of scope. stopCapture is idempotent.
       [sc_capture stopCapture];
+      if (sc_capture.streamFailed) {
+        // Reinitialize instead of ending every session: the display was likely recreated or removed.
+        BOOST_LOG(warning) << "ScreenCaptureKit stopped the stream, reinitializing the capture"sv;
+        return capture_e::reinit;
+      }
       return capture_e::ok;
     }
 

@@ -290,6 +290,7 @@ API_AVAILABLE(macos(12.3))
         }
 
         self.stopping = NO;  // Reset stopping flag for new capture cycle
+        self.streamFailed = NO;
         self.videoCallback = videoCallback;
         self.audioCallback = audioCallback;
         // The property owns it; display.mm retains the returned semaphore for as long as it waits.
@@ -401,7 +402,10 @@ API_AVAILABLE(macos(12.3))
             if (error) {
                 NSLog(@"[SCCapture] Failed to start capture: %@", error.localizedDescription);
             } else {
-                NSLog(@"[SCCapture] Capture started successfully with%@ audio", self.captureAudio ? @"" : @"out");
+                // Size and format show whether the encoder's NV12/P010 request landed before the start.
+                NSLog(@"[SCCapture] Capture started successfully with%@ audio, %dx%d, format '%c%c%c%c'", self.captureAudio ? @"" : @"out",
+                      captureWidth, captureHeight, (char) (capturePixelFormat >> 24), (char) (capturePixelFormat >> 16),
+                      (char) (capturePixelFormat >> 8), (char) capturePixelFormat);
                 startSuccess = YES;
             }
             dispatch_semaphore_signal(startSemaphore);
@@ -431,6 +435,8 @@ API_AVAILABLE(macos(12.3))
 }
 
 - (void)stopCapture {
+    // Set before taking the lock too: a frame handler blocked on it would hold up the stop's completion.
+    self.stopping = YES;
     @synchronized(self) {
         // Reject queued frame deliveries before tearing anything down
         self.stopping = YES;
@@ -497,6 +503,7 @@ API_AVAILABLE(macos(12.3))
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     NSLog(@"[SCCapture] Stream stopped with error: %@", error.localizedDescription);
+    self.streamFailed = YES;
     // The atomic getter hands back a retained, autoreleased copy, so it stays valid here even if
     // stopCapture clears the property meanwhile (ScreenCaptureKit queues drain their own pool).
     dispatch_semaphore_t signal = self.captureSignal;
@@ -541,6 +548,9 @@ API_AVAILABLE(macos(12.3))
     VideoFrameCallbackBlock callback = nil;
     CMSampleBufferRef delivered = NULL;
 
+    if (self.stopping) {
+        return;  // do not queue on the lock stopCapture holds while it waits for the stream to stop
+    }
     @synchronized(self) {
         if (!self.stopping && self.videoCallback) {
             callback = Block_copy(self.videoCallback);

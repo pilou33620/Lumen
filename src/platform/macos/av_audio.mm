@@ -77,10 +77,11 @@ namespace platf {
   OSStatus audioConverterComplexInputProc(AudioConverterRef inAudioConverter, UInt32 *ioNumberDataPackets, AudioBufferList *ioData, AudioStreamPacketDescription **outDataPacketDescription, void *inUserData) {
     auto *inputInfo = static_cast<AudioConverterInputData *>(inUserData);
 
-    // Check if we've already provided all available frames
+    // Out of input for this callback. 0 packets with noErr would mean end of stream, making the
+    // converter flush its resampler state on every callback; a private status keeps it streaming.
     if (inputInfo->framesProvided >= inputInfo->inputFrames) {
       *ioNumberDataPackets = 0;
-      return noErr;
+      return kConverterInputExhausted;
     }
 
     // Calculate how many frames we can provide (don't exceed remaining frames)
@@ -160,7 +161,7 @@ namespace platf {
             nullptr
           );
 
-          if (converterStatus == noErr && outputFrameCount > 0) {
+          if ((converterStatus == noErr || converterStatus == kConverterInputExhausted) && outputFrameCount > 0) {
             // AudioConverter did all the work: sample rate + channels + optimal frame count
             UInt32 actualOutputBytes = outputFrameCount * clientChannels * sizeof(float);
             TPCircularBufferProduceBytes(&avAudio->audioSampleBuffer, procData->conversionBuffer, actualOutputBytes);
@@ -308,7 +309,6 @@ namespace platf {
     BOOST_LOG(debug) << "Successfully added audio input to capture session"sv;
   } else {
     BOOST_LOG(error) << "Cannot add audio input to capture session"sv;
-    [audioInput dealloc];
     return -1;
   }
 
@@ -328,13 +328,13 @@ namespace platf {
   dispatch_queue_t recordingQueue = dispatch_queue_create("audioSamplingQueue", qos);
 
   [audioOutput setSampleBufferDelegate:self queue:recordingQueue];
+  dispatch_release(recordingQueue);  // the output retains its delegate queue
 
   if ([self.audioCaptureSession canAddOutput:audioOutput]) {
     [self.audioCaptureSession addOutput:audioOutput];
     BOOST_LOG(debug) << "Successfully added audio output to capture session"sv;
   } else {
     BOOST_LOG(error) << "Cannot add audio output to capture session"sv;
-    [audioInput release];
     [audioOutput release];
     return -1;
   }
@@ -348,7 +348,7 @@ namespace platf {
   [self.audioCaptureSession startRunning];
   BOOST_LOG(info) << "Audio capture session started successfully"sv;
 
-  [audioInput release];
+  // audioInput comes autoreleased from deviceInputWithDevice: and is not ours to release.
   [audioOutput release];
 
   return 0;
@@ -367,9 +367,10 @@ namespace platf {
          fromConnection:(AVCaptureConnection *)connection {
   if (connection == self.audioConnection) {
     AudioBufferList audioBufferList;
-    CMBlockBufferRef blockBuffer;
-
-    CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sampleBuffer, NULL, &audioBufferList, sizeof(audioBufferList), NULL, NULL, 0, &blockBuffer);
+    CMBlockBufferRef blockBuffer = NULL;
+    if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sampleBuffer, NULL, &audioBufferList, sizeof(audioBufferList), NULL, NULL, 0, &blockBuffer) != noErr) {
+      return;
+    }
 
     // NSAssert(audioBufferList.mNumberBuffers == 1, @"Expected interleaved PCM format but buffer contained %u streams", audioBufferList.mNumberBuffers);
 
@@ -378,6 +379,7 @@ namespace platf {
     AudioBuffer audioBuffer = audioBufferList.mBuffers[0];
 
     TPCircularBufferProduceBytes(&self->audioSampleBuffer, audioBuffer.mData, audioBuffer.mDataByteSize);
+    if (blockBuffer) CFRelease(blockBuffer);  // the "Retained" call hands us a reference per callback
     platf::audio_data_ready(self->audioSemaphore, self->consumerWaiting);
   }
 }
@@ -573,6 +575,7 @@ namespace platf {
   // Cleanup microphone session (AVFoundation path)
   if (self.audioCaptureSession) {
     [self.audioCaptureSession stopRunning];
+    [self.audioCaptureSession release];  // assign property holding the +1 from setupMicrophone
     self.audioCaptureSession = nil;
     BOOST_LOG(debug) << "Audio capture session stopped and released"sv;
   }

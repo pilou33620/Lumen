@@ -52,6 +52,9 @@ namespace platf {
    */
   bool request_microphone_permission();
 
+  /// Returned by audioConverterComplexInputProc once a callback's input is used up (not end of stream).
+  constexpr OSStatus kConverterInputExhausted = 'lmIX';
+
   /**
    * @brief Provide captured PCM frames to AudioConverter.
    *
