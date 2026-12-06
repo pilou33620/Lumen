@@ -35,12 +35,17 @@ endif()
 target_link_options(lumen PRIVATE -Wl,-U,_CGPreflightScreenCaptureAccess -Wl,-U,_CGRequestScreenCaptureAccess)
 
 # Keep the display helper beside the executable for both CLI and bundle builds.
-add_dependencies(lumen vd_helper)
+add_dependencies(lumen vd_helper lumen_lock_helper)
 if (NOT SUNSHINE_BUILD_HOMEBREW)
     add_custom_command(TARGET lumen POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "$<TARGET_FILE:vd_helper>" "$<TARGET_FILE_DIR:lumen>/vd_helper"
             COMMENT "Copying virtual display helper into the app bundle"
+            VERBATIM)
+    add_custom_command(TARGET lumen POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "$<TARGET_FILE:lumen_lock_helper>" "$<TARGET_FILE_DIR:lumen>/lumen_lock_helper"
+            COMMENT "Copying lock screen helper into the app bundle"
             VERBATIM)
 
     # Native DMG installer app ("Install Lumax.app")

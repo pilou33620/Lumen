@@ -39,6 +39,7 @@ list(APPEND SUNSHINE_EXTERNAL_LIBRARIES
         ${FOUNDATION_LIBRARY}
         ${IOKIT_LIBRARY}
         ${VIDEO_TOOLBOX_LIBRARY}
+        "-framework IOSurface"
         ${SCREEN_CAPTURE_KIT_LIBRARY})
 
 set(MACOS_APP_NAME "Lumax")
@@ -63,6 +64,9 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/macos/capture_guard.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/capture_guard.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/display.mm"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/lock_capture.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/lock_capture.mm"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/lock_screen_protocol.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/input.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/gamepad.m"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/hid_gamepad.m"
@@ -100,4 +104,25 @@ target_link_libraries(vd_helper PRIVATE
         "-framework SkyLight")
 # Place vd_helper next to the sunshine binary
 set_target_properties(vd_helper PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# Build lumen_lock_helper: root LaunchDaemon that captures the lock screen (MRC, like lock_capture.mm)
+add_executable(lumen_lock_helper
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/lock_helper.mm"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/lock_capture.mm")
+target_include_directories(lumen_lock_helper PRIVATE "${CMAKE_SOURCE_DIR}")
+# The only client the daemon accepts: the Lumen executable beside it ("Lumax" inside the app bundle).
+if(SUNSHINE_BUILD_HOMEBREW)
+    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_EXECUTABLE_NAME="lumen")
+else()
+    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_EXECUTABLE_NAME="${MACOS_APP_NAME}")
+endif()
+target_link_libraries(lumen_lock_helper PRIVATE
+        "-framework Foundation"
+        "-framework CoreFoundation"
+        "-framework CoreGraphics"
+        "-framework CoreVideo"
+        "-framework IOSurface"
+        "-framework SystemConfiguration")
+set_target_properties(lumen_lock_helper PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

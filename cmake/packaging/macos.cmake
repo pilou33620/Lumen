@@ -1,7 +1,7 @@
 # macos specific packaging
 
 if (SUNSHINE_BUILD_HOMEBREW)
-    install(TARGETS vd_helper RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(TARGETS vd_helper lumen_lock_helper RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/macos/assets/"
             DESTINATION "${SUNSHINE_ASSETS_DIR}")
 
@@ -32,7 +32,7 @@ else()
             DESTINATION "${INSTALLER_BUNDLE_RESOURCES}"
             COMPONENT Runtime)
 
-    install(TARGETS vd_helper
+    install(TARGETS vd_helper lumen_lock_helper
         RUNTIME DESTINATION "${MAC_BUNDLE_CONTENTS}/MacOS"
         COMPONENT Runtime)
 
@@ -65,6 +65,11 @@ qt6_deploy_runtime_dependencies(
             COMPONENT Runtime)
 
     install(FILES "${PROJECT_SOURCE_DIR}/src_assets/macos/build/sunshine.icns"
+            DESTINATION "${MAC_BUNDLE_RESOURCES}"
+            COMPONENT Runtime)
+
+    # LaunchDaemon plist for lumen_lock_helper, copied to /Library/LaunchDaemons by the installer.
+    install(FILES "${PROJECT_SOURCE_DIR}/src_assets/macos/build/${PROJECT_FQDN}.lockscreen.plist"
             DESTINATION "${MAC_BUNDLE_RESOURCES}"
             COMPONENT Runtime)
 
@@ -168,15 +173,17 @@ qt6_deploy_runtime_dependencies(
               endforeach()
           endif()
 
-          # Sign the nested helper before sealing the app bundle.
-          execute_process(COMMAND /usr/bin/codesign --verbose=2
-              --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${_app}/Contents/MacOS/vd_helper\"
-              --force ${_codesign_options}
-              RESULT_VARIABLE helper_rc
-          )
-          if(NOT helper_rc EQUAL 0)
-              message(FATAL_ERROR \"codesign failed while signing vd_helper\")
-          endif()
+          # Sign the nested helpers before sealing the app bundle.
+          foreach(_helper vd_helper lumen_lock_helper)
+              execute_process(COMMAND /usr/bin/codesign --verbose=2
+                  --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${_app}/Contents/MacOS/\${_helper}\"
+                  --force ${_codesign_options}
+                  RESULT_VARIABLE helper_rc
+              )
+              if(NOT helper_rc EQUAL 0)
+                  message(FATAL_ERROR \"codesign failed while signing \${_helper}\")
+              endif()
+          endforeach()
 
           # Sign the app last
           execute_process(COMMAND /usr/bin/codesign --verbose=2
