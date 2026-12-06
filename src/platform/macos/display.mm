@@ -209,6 +209,7 @@ namespace platf {
     std::thread reader;  ///< Strategy 2 frame reader.
     std::atomic<bool> stopping {};  ///< Set before the socket is shut down on purpose.
     std::atomic<bool> reader_done {};  ///< The reader thread has returned (stream closed or invalid).
+    std::atomic<std::uint64_t> helper_frames {};  ///< Frames the current helper stream delivered.
     bool helper_tried {};  ///< Strategy 1 already tried to hand over to strategy 2.
     int helper_restarts {};  ///< Reconnections after the helper stream ended during this lock.
 
@@ -286,11 +287,19 @@ namespace platf {
         }
       }
       // The helper's capture process ends on an unlock race, a slow reader or a restart: reconnect.
+      // A stream that ended before its first frame was refused (macOS shows a capture confirmation
+      // for each new attempt), so it is not retried until the next lock.
       if (fd >= 0 && reader_done && helper_restarts < 3) {
-        ++helper_restarts;
-        stop_helper();
-        BOOST_LOG(info) << "Lock screen: reconnecting to the lock screen helper (attempt "sv << helper_restarts << ")"sv;
-        start_helper();
+        if (helper_frames == 0) {
+          BOOST_LOG(warning) << "Lock screen: the lock screen helper sent no image. macOS probably refused the capture: "
+                                "on the Mac, allow cc.saxcave.lumax.lockscreen in the screen recording prompt, then lock again"sv;
+          helper_restarts = 3;
+        } else {
+          ++helper_restarts;
+          stop_helper();
+          BOOST_LOG(info) << "Lock screen: reconnecting to the lock screen helper (attempt "sv << helper_restarts << ")"sv;
+          start_helper();
+        }
       }
 
       if (now >= next_report) {
@@ -387,6 +396,7 @@ namespace platf {
       fd = s;
       stopping = false;
       reader_done = false;
+      helper_frames = 0;
       reader = std::thread([this]() {
         read_helper_frames();
         reader_done = true;
@@ -443,6 +453,7 @@ namespace platf {
           {payload.data() + (std::size_t) h.bytes_per_row[0] * h.plane_height[0], h.bytes_per_row[1], h.plane_height[1]},
         };
         push_frame(planes, h.plane_count == 0 ? 1 : 2);
+        ++helper_frames;
       }
       if (!stopping) {
         BOOST_LOG(warning) << "Lock screen: the lock screen helper closed the stream"sv;
