@@ -36,7 +36,25 @@ namespace platf::macos {
     std::mutex lifecycle_mutex;
     std::condition_variable scroll_cv;
     std::atomic<bool> scroll_thread_stop {false};
-    std::thread scroll_inertia_thread;
+
+    /**
+     * @brief The inertia thread, stopped and joined if it is still running at process exit.
+     *
+     * Quitting from the menu bar ends in NSApplication terminate:, which calls exit() with input
+     * still initialized. Destroying a joinable std::thread then calls std::terminate, so every quit
+     * or restart was reported as a crash (SIGABRT in __cxa_finalize_ranges).
+     */
+    struct inertia_thread_t {
+      std::thread thread;
+
+      ~inertia_thread_t() {
+        if (thread.joinable()) {
+          scroll_thread_stop.store(true, std::memory_order_relaxed);
+          scroll_cv.notify_all();
+          thread.join();
+        }
+      }
+    } scroll_inertia_thread;
 
     /**
      * @brief Smoothed interval between client scroll packets, in milliseconds.
@@ -601,7 +619,7 @@ namespace platf::macos {
       last_input_time = {};
       last_output_time = {};
       scroll_thread_stop.store(false, std::memory_order_relaxed);
-      scroll_inertia_thread = std::thread(scroll_inertia_loop);
+      scroll_inertia_thread.thread = std::thread(scroll_inertia_loop);
       scroll_thread_initialized = true;
 
       if (scroll_diagnostics_enabled) {
@@ -619,8 +637,8 @@ namespace platf::macos {
     }
     scroll_thread_stop.store(true, std::memory_order_relaxed);
     scroll_cv.notify_all();
-    if (scroll_inertia_thread.joinable()) {
-      scroll_inertia_thread.join();
+    if (scroll_inertia_thread.thread.joinable()) {
+      scroll_inertia_thread.thread.join();
     }
     {
       std::lock_guard<std::mutex> state_lock(scroll_mutex);
