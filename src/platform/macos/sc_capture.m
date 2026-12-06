@@ -408,9 +408,14 @@ API_AVAILABLE(macos(12.3))
         }];
 
         // A freshly created (HiDPI) virtual display can take several seconds to start: 3 s was too short
-        // and failed every session on a Mac mini running macOS 27.
-        if (dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
-            NSLog(@"[SCCapture] Capture start timed out after 10 s");
+        // and failed every session on a Mac mini running macOS 27. Wait in slices so a session that ends
+        // meanwhile is not held up past the 10 s session-join watchdog.
+        BOOL started = NO;
+        for (int slice = 0; slice < 40 && !started && ![self startAbandoned]; ++slice) {
+            started = dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC)) == 0;
+        }
+        if (!started) {
+            NSLog(@"[SCCapture] Capture start %@", [self startAbandoned] ? @"abandoned" : @"timed out after 10 s");
         }
         dispatch_release(startSemaphore);
 

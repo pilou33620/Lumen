@@ -343,8 +343,8 @@ int main(int argc, const char *argv[]) {
     desc.name = @"Lumax Virtual Display";
     desc.vendorID = 0xF0F0;
     desc.productID = 0x5678;
-    // Stable per mode, so each session does not register yet another display identity with WindowServer.
-    desc.serialNum = (uint32_t)(width * 10000 + height) ^ (keepHiDPI ? 0x80000000u : 0u);
+    // Random: a fixed serial can collide with a display WindowServer has not finished tearing down.
+    desc.serialNum = arc4random();
     const BOOL isFourThree = (abs(width * 3 - height * 4) <= 4);
     desc.maxPixelsWide = isFourThree ? MAX((unsigned int)width, 3200u) : (unsigned int)width;
     desc.maxPixelsHigh = isFourThree ? MAX((unsigned int)height, 2400u) : (unsigned int)height;
