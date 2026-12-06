@@ -25,6 +25,8 @@
 #include <fstream>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <atomic>
+#include <cerrno>
+#include <cstring>
 #include <mach-o/dyld.h>
 #include <mutex>
 #include <net/if_dl.h>
@@ -866,8 +868,20 @@ namespace platf {
       bytes_sent = sendmsg(sockfd, &msg, 0);
     }
 
+    if (bytes_sent < 0 && errno == EADDRNOTAVAIL) {
+      // The local address the client connected to is gone (IPv6 temporary address rotated, DHCP or
+      // Tailscale renewal): let the kernel pick a source instead of failing every packet.
+      msg.msg_control = nullptr;
+      msg.msg_controllen = 0;
+      bytes_sent = sendmsg(sockfd, &msg, 0);
+    }
+
     if (bytes_sent < 0) {
-      BOOST_LOG(warning) << "sendmsg() failed: "sv << errno;
+      // One line per packet flooded the log (hundreds per second): report the first and every 1000th.
+      static std::atomic<std::uint64_t> send_failures {};
+      if (const auto failures = send_failures.fetch_add(1, std::memory_order_relaxed); failures % 1000 == 0) {
+        BOOST_LOG(warning) << "sendmsg() failed: "sv << errno << " ("sv << std::strerror(errno) << "), "sv << failures + 1 << " failures so far"sv;
+      }
       return false;
     }
 
