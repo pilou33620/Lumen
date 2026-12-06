@@ -302,13 +302,15 @@ namespace {
 
     // Otherwise one AppleScript administrator prompt does everything. The helper is stopped before
     // its binary is replaced; its own failure prints a marker instead of failing the app install.
+    // The old binary is removed, not overwritten: Apple Silicon kills a signed binary rewritten in place.
     // The root daemon runs a root-owned copy, taken from the read-only DMG: the copy in
     // /Applications can be replaced by the user, which would hand them root.
     NSString *const plist = shell_quote(kLockHelperPlist);
     NSString *const binary = shell_quote(kLockHelperBinary);
     NSString *const helper_cmd = install_helper
-      ? [NSString stringWithFormat:@"{ /bin/mkdir -p /Library/PrivilegedHelperTools && /bin/cp %@ %@ && /usr/sbin/chown root:wheel %@ && /bin/chmod 755 %@ && "
+      ? [NSString stringWithFormat:@"{ /bin/mkdir -p /Library/PrivilegedHelperTools && /bin/rm -f %@ && /bin/cp %@ %@ && /usr/sbin/chown root:wheel %@ && /bin/chmod 755 %@ && "
                                     "/bin/cp %@ %@ && /usr/sbin/chown root:wheel %@ && /bin/chmod 644 %@ && /bin/launchctl bootstrap system %@; } >/dev/null 2>&1 || echo helper_failed",
+                                   binary,
                                    shell_quote([source_path stringByAppendingString:@"/Contents/MacOS/lumen_lock_helper"]),
                                    binary,
                                    binary,

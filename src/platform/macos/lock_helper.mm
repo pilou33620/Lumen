@@ -199,7 +199,13 @@ namespace {
     socklen_t len = sizeof(pid);
     char raw[PROC_PIDPATHINFO_MAXSIZE];
     char peer[PATH_MAX];
-    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) != 0 || proc_pidpath(pid, raw, sizeof(raw)) <= 0 || !realpath(raw, peer)) {
+    // The audit token pins the process image that connected: a peer that connects, forks, then execs
+    // Lumax keeps the same pid, but its token no longer matches, so proc_pidpath_audittoken fails.
+    audit_token_t token {};
+    socklen_t token_len = sizeof(token);
+    static_cast<void>(getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len));  // for the log only
+    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &token_len) != 0 || proc_pidpath_audittoken(&token, raw, sizeof(raw)) <= 0 ||
+        !realpath(raw, peer)) {
       log_line("connection refused: cannot resolve the binary of peer pid %d", pid);
       return false;
     }

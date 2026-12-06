@@ -149,8 +149,16 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
   posix_spawn_file_actions_addclose(&actions, pipefd[0]);
   posix_spawn_file_actions_addclose(&actions, pipefd[1]);
 
+  // The helper outlives sessions: it must not keep copies of Lumax's sockets (a listening port would
+  // stay bound after a Lumax restart). Only its stdout pipe and stderr (logs) are inherited.
+  posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO);
+  posix_spawnattr_t attr;
+  posix_spawnattr_init(&attr);
+  posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+
   pid_t pid;
-  int err = posix_spawn(&pid, argv[0], &actions, NULL, (char *const *)argv, environ);
+  int err = posix_spawn(&pid, argv[0], &actions, &attr, (char *const *)argv, environ);
+  posix_spawnattr_destroy(&attr);
   posix_spawn_file_actions_destroy(&actions);
 
   // Close write end in parent
@@ -183,8 +191,7 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
 
   if (n <= 0) {
     NSLog(@"[Sunshine] vd_helper produced no output, killing");
-    kill(pid, SIGTERM);
-    waitpid(pid, NULL, 0);
+    stop_helper(pid);  // SIGKILL after 2 s: a helper stuck in WindowServer ignores SIGTERM
     pthread_mutex_unlock(&vd_mutex);
     return 0;
   }
@@ -192,8 +199,7 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
   uint32_t displayID = (uint32_t)strtoul(buf, NULL, 10);
   if (displayID == 0) {
     NSLog(@"[Sunshine] vd_helper returned displayID=0, killing");
-    kill(pid, SIGTERM);
-    waitpid(pid, NULL, 0);
+    stop_helper(pid);  // SIGKILL after 2 s: a helper stuck in WindowServer ignores SIGTERM
     pthread_mutex_unlock(&vd_mutex);
     return 0;
   }
