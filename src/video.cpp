@@ -3564,6 +3564,13 @@ namespace video {
     // 4 - HDR yuv444
     // 5 - HDR yuv420 & HDR yuv444
 
+#ifdef __APPLE__
+    // The macOS default of 2 only keeps HEVC advertised headless: still offer HDR once a probe finds it.
+    if (active_hevc_mode == 2 && encoder.hevc[encoder_t::PASSED]) {
+      active_hevc_mode += (encoder.hevc[encoder_t::DYNAMIC_RANGE] ? 1 : 0) + (encoder.hevc[encoder_t::DYNAMIC_RANGE_YUV444] ? 2 : 0);
+    }
+#endif
+
     if (active_hevc_mode == 0) {
       active_hevc_mode = 1;
       if (encoder.hevc[encoder_t::PASSED]) {

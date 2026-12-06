@@ -619,16 +619,11 @@ namespace confighttp {
     constexpr auto trusted_login_lifetime = std::chrono::hours(24 * 30);
 
     /**
-     * @brief Throttle key of a request: its IPv4 address, or its IPv6 /64, which one device can fill with addresses.
+     * @brief Throttle key of a request: its full address. A /64 would lump a whole LAN or every
+     * Tailscale device together; the global failure limit still caps a device rotating addresses.
      */
     std::string login_key(const req_https_t &request) {
-      const auto address = request->remote_endpoint().address();
-      if (address.is_v6() && !address.to_v6().is_v4_mapped()) {
-        auto bytes = address.to_v6().to_bytes();
-        std::fill(bytes.begin() + 8, bytes.end(), 0);
-        return boost::asio::ip::address_v6(bytes).to_string() + "/64";
-      }
-      return net::addr_to_normalized_string(address);
+      return net::addr_to_normalized_string(request->remote_endpoint().address());
     }
 
     /**
