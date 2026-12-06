@@ -113,7 +113,7 @@ add_executable(lumen_lock_helper
 target_include_directories(lumen_lock_helper PRIVATE "${CMAKE_SOURCE_DIR}")
 # The only client the daemon accepts. A constant path: the daemon itself runs from a root-only copy.
 if(SUNSHINE_BUILD_HOMEBREW)
-    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_PEER_PATH="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/lumen")
+    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_PEER_PATH="${CMAKE_INSTALL_PREFIX}/bin/lumen")
 else()
     target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_PEER_PATH="/Applications/${MACOS_APP_NAME}.app/Contents/MacOS/${MACOS_APP_NAME}")
 endif()
