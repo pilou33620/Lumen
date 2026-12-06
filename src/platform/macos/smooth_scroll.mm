@@ -54,7 +54,7 @@ namespace platf::macos {
           thread.join();
         }
       }
-    } scroll_inertia_thread;
+    };
 
     /**
      * @brief Smoothed interval between client scroll packets, in milliseconds.
@@ -131,6 +131,10 @@ namespace platf::macos {
     bool scroll_diagnostics_trace = false;
     std::chrono::steady_clock::time_point last_diagnostics_report {};
     std::chrono::steady_clock::time_point last_output_time {};
+
+    /// Declared after every global the loop touches: statics are destroyed in reverse order, so it is
+    /// joined before any of them goes away.
+    inertia_thread_t scroll_inertia_thread;
 
     /**
      * @brief Emit and reset the current one-second scroll diagnostic counters.

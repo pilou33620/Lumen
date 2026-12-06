@@ -14,6 +14,8 @@ API_AVAILABLE(macos(12.3))
   /// Guards the scalar capture settings and the cached callbacks, which are written from
   /// the capture and encoder threads and read on the ScreenCaptureKit sample queues.
   os_unfair_lock _stateLock;
+  /// Backing store of the stopping property: both accessors are custom, so none is synthesized.
+  BOOL _stopping;
 
   /// ScreenCaptureKit deliveries that carried no image content and were not forwarded downstream.
   NSUInteger _idleSampleBuffersSkipped;
