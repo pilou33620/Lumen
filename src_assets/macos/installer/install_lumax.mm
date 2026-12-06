@@ -15,6 +15,8 @@ namespace {
   constexpr NSString *const kAppBundleId = @PROJECT_FQDN;
   constexpr NSString *const kPayloadSubdir = @".Lumax";
   constexpr NSString *const kApplicationsDir = @"/Applications";
+  constexpr NSString *const kLockHelperLabel = @PROJECT_FQDN ".lockscreen";
+  constexpr NSString *const kLockHelperPlist = @"/Library/LaunchDaemons/" PROJECT_FQDN ".lockscreen.plist";
 
   /**
    * @brief Display a modal alert on the active application and return the clicked button response.
@@ -261,19 +263,23 @@ namespace {
   }
 
   /**
-   * @brief Copy the application bundle into /Applications, elevating with an admin prompt if needed.
+   * @brief Copy the application bundle into /Applications and set up or remove the lock screen
+   * helper LaunchDaemon, elevating with a single admin prompt if needed.
    *
    * @param source_path Path to the bundled Lumax.app on the disk image.
    * @param target_path Destination path in /Applications.
-   * @return true on success; false if cancelled or failed.
+   * @param install_helper Whether to install the lock screen helper LaunchDaemon (otherwise it is removed).
+   * @return true if the app was installed (a helper failure only warns); false if cancelled or failed.
    */
-  bool copy_bundle_to_applications(NSString *const source_path, NSString *const target_path) {
+  bool copy_bundle_to_applications(NSString *const source_path, NSString *const target_path, const bool install_helper) {
     NSFileManager *const fm = [NSFileManager defaultManager];
     const bool dest_writable =
       [fm isWritableFileAtPath:kApplicationsDir] &&
       (![fm fileExistsAtPath:target_path] || [fm isDeletableFileAtPath:target_path]);
+    // launchctl in the system domain and /Library/LaunchDaemons need root.
+    const bool helper_work = install_helper || [fm fileExistsAtPath:kLockHelperPlist];
 
-    if (dest_writable) {
+    if (dest_writable && !helper_work) {
       if ([fm fileExistsAtPath:target_path]) {
         NSError *remove_err = nil;
         if (![fm removeItemAtPath:target_path error:&remove_err]) {
@@ -293,20 +299,34 @@ namespace {
       }
     }
 
-    // Fall back to AppleScript administrator prompt when /Applications is not user-writable.
+    // Otherwise one AppleScript administrator prompt does everything. The helper is stopped before
+    // its binary is replaced; its own failure prints a marker instead of failing the app install.
+    NSString *const plist = shell_quote(kLockHelperPlist);
+    NSString *const helper_cmd = install_helper
+      ? [NSString stringWithFormat:@"{ /bin/mkdir -p /Library/Logs/Lumax && /bin/cp %@ %@ && /usr/sbin/chown root:wheel %@ && /bin/chmod 644 %@ && /bin/launchctl bootstrap system %@; } >/dev/null 2>&1 || echo helper_failed",
+                                   shell_quote([target_path stringByAppendingFormat:@"/Contents/Resources/%@", kLockHelperPlist.lastPathComponent]),
+                                   plist,
+                                   plist,
+                                   plist,
+                                   plist]
+      : [NSString stringWithFormat:@"/bin/rm -f %@ || echo helper_failed", plist];
     NSString *const shell_cmd = [NSString
-      stringWithFormat:@"/bin/rm -rf %@ && /usr/bin/ditto %@ %@ && (/usr/bin/xattr -dr com.apple.quarantine %@ || true)",
+      stringWithFormat:@"/bin/launchctl bootout system/%@ >/dev/null 2>&1; "
+                       "(/bin/rm -rf %@ && /usr/bin/ditto %@ %@ && (/usr/bin/xattr -dr com.apple.quarantine %@ || true)) || exit 1; %@",
+                       shell_quote(kLockHelperLabel),
                        shell_quote(target_path),
                        shell_quote(source_path),
                        shell_quote(target_path),
-                       shell_quote(target_path)];
+                       shell_quote(target_path),
+                       helper_cmd];
     NSString *const escaped_cmd = [[shell_cmd stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
       stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
     NSString *const script_src = [NSString stringWithFormat:@"do shell script \"%@\" with administrator privileges", escaped_cmd];
 
     NSAppleScript *const script = [[NSAppleScript alloc] initWithSource:script_src];
     NSDictionary<NSString *, id> *err_info = nil;
-    if ([script executeAndReturnError:&err_info] == nil) {
+    NSAppleEventDescriptor *const result = [script executeAndReturnError:&err_info];
+    if (result == nil) {
       NSNumber *const err_num = err_info[NSAppleScriptErrorNumber];
       if (err_num != nil && err_num.integerValue == -128) {
         // User cancelled the authentication dialog.
@@ -315,6 +335,15 @@ namespace {
       NSString *const msg = err_info[NSAppleScriptErrorMessage] ?: @"L'installation administrateur a échoué.";
       show_alert(NSAlertStyleCritical, @"Échec de l'installation", msg, @"OK", nil);
       return false;
+    }
+    if ([result.stringValue containsString:@"helper_failed"]) {
+      show_alert(
+        NSAlertStyleWarning,
+        @"Assistant d'écran verrouillé",
+        [NSString stringWithFormat:@"%@ est installé, mais l'assistant d'écran verrouillé n'a pas pu être %@.", kAppName, install_helper ? @"installé" : @"supprimé"],
+        @"OK",
+        nil
+      );
     }
     return true;
   }
@@ -535,17 +564,27 @@ int main(int argc, const char *argv[]) {
       return 0;
     }
 
-    // 2. Quit running Lumax if requested.
+    // 2. Ask whether to install the root lock screen helper.
+    const bool install_helper = show_alert(
+                                  NSAlertStyleInformational,
+                                  @"Installer l'assistant d'écran verrouillé ?",
+                                  @"Cet assistant tourne en root et sert uniquement à afficher l'écran verrouillé du Mac dans Moonlight : il ne fait que capturer l'écran. "
+                                  "macOS peut demander l'autorisation Enregistrement de l'écran pour lumen_lock_helper.",
+                                  @"Installer",
+                                  @"Ne pas installer"
+                                ) == NSAlertFirstButtonReturn;
+
+    // 3. Quit running Lumax if requested.
     if (running.count > 0 && opts.quit_running && !terminate_running_lumax(running)) {
       return 0;
     }
 
-    // 3. Copy Lumax.app into /Applications.
-    if (!copy_bundle_to_applications(source_path, target_path)) {
+    // 4. Copy Lumax.app into /Applications and set up or remove the lock screen helper.
+    if (!copy_bundle_to_applications(source_path, target_path, install_helper)) {
       return 1;
     }
 
-    // 4. Reset the permissions macOS kept for the previous build, so the new one is asked afresh.
+    // 5. Reset the permissions macOS kept for the previous build, so the new one is asked afresh.
     if (opts.reset_permissions) {
       NSString *const bundle_id = [NSBundle bundleWithPath:target_path].bundleIdentifier;
       if (bundle_id.length > 0) {
@@ -553,17 +592,17 @@ int main(int argc, const char *argv[]) {
       }
     }
 
-    // 5. Launch Lumax if requested.
+    // 6. Launch Lumax if requested.
     if (opts.launch_after) {
       launch_installed_app(target_path);
     }
 
-    // 6. Delete the .dmg file if requested.
+    // 7. Delete the .dmg file if requested.
     if (dmg_path != nil && opts.delete_dmg) {
       delete_dmg_file(dmg_path);
     }
 
-    // 7. Detach/eject the mounted DMG once this process exits.
+    // 8. Detach/eject the mounted DMG once this process exits.
     schedule_volume_eject(mount_root);
   }
   return 0;
