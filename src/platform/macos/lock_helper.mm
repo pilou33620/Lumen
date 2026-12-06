@@ -17,6 +17,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <vector>
@@ -25,6 +26,7 @@
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <libproc.h>
 #include <mach-o/dyld.h>
 #include <mach/kern_return.h>
@@ -97,9 +99,19 @@ namespace {
     return true;
   }
 
-  bool read_all(int fd, void *buffer, size_t size) {
-    auto p = (uint8_t *) buffer;
+  /**
+   * @brief Read the request within 2 s in total, so a client trickling bytes cannot hold the daemon.
+   */
+  bool read_request(int fd, lock_request_t &request) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
+    auto p = (uint8_t *) &request;
+    size_t size = sizeof(request);
     while (size) {
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+      pollfd pfd {fd, POLLIN, 0};
+      if (left <= 0 || poll(&pfd, 1, (int) left) <= 0) {
+        return false;
+      }
       const ssize_t n = read(fd, p, size);
       if (n < 0 && errno == EINTR) {
         continue;
@@ -132,7 +144,6 @@ namespace {
   // ---- --daemon ----
 
   char helper_path[PATH_MAX];  ///< Real path of this executable.
-  char helper_dir[PATH_MAX];
   pid_t capture_pid = 0;  ///< Current capture process (launchctl), 0 if none.
 
   void on_sigchld(int) {
@@ -194,9 +205,8 @@ namespace {
     }
 
     char expected[PATH_MAX];
-    snprintf(raw, sizeof(raw), "%s/%s", helper_dir, LUMEN_EXECUTABLE_NAME);
-    if (!realpath(raw, expected)) {
-      log_line("connection refused: %s not found", raw);
+    if (!realpath(LUMEN_PEER_PATH, expected)) {
+      log_line("connection refused: %s not found", LUMEN_PEER_PATH);
       return false;
     }
     if (strcmp(peer, expected) != 0) {
@@ -244,9 +254,8 @@ namespace {
       return;
     }
 
-    const timeval timeout {2, 0};
     lock_request_t request;
-    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 || !read_all(fd, &request, sizeof(request))) {
+    if (!read_request(fd, request)) {
       log_line("connection dropped: no complete request within 2 s");
       return;
     }
@@ -275,8 +284,6 @@ namespace {
       log_line("cannot resolve the helper's own path");
       return 1;
     }
-    strlcpy(helper_dir, helper_path, sizeof(helper_dir));
-    *strrchr(helper_dir, '/') = '\0';
 
     sockaddr_un addr {};
     addr.sun_family = AF_UNIX;
@@ -289,7 +296,7 @@ namespace {
       log_line("cannot listen on %s: %s", LUMEN_LOCK_SOCKET_PATH, strerror(errno));
       return 1;
     }
-    log_line("listening on %s, accepting %s/%s", LUMEN_LOCK_SOCKET_PATH, helper_dir, LUMEN_EXECUTABLE_NAME);
+    log_line("listening on %s, accepting %s", LUMEN_LOCK_SOCKET_PATH, LUMEN_PEER_PATH);
 
     for (;;) {
       reap_children();
@@ -409,6 +416,12 @@ namespace {
     const timeval send_timeout {5, 0};
     setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout));
 
+    // The daemon may only hand out the lock screen: never the unlocked desktop.
+    if (!lock_capture_screen_locked()) {
+      log_line("screen is not locked, refusing to capture");
+      return 4;
+    }
+
     state.width = width;
     state.height = height;
     state.format = format;
@@ -430,10 +443,20 @@ namespace {
       return 3;
     }
 
-    // Main diagnostic on the Mac: are frames flowing, and are they black?
+    // Every second: stop as soon as the session is unlocked. Every 10 s, the main diagnostic on the
+    // Mac: are frames flowing, and are they black?
+    __block int ticks = 0;
     const dispatch_source_t stats = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    dispatch_source_set_timer(stats, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (10 * NSEC_PER_SEC)), 10 * NSEC_PER_SEC, NSEC_PER_SEC);
+    dispatch_source_set_timer(stats, dispatch_time(DISPATCH_TIME_NOW, (int64_t) NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 10);
     dispatch_source_set_event_handler(stats, ^{
+      if (!lock_capture_screen_locked()) {
+        log_line("screen unlocked, stopping");
+        dispatch_semaphore_signal(state.done);
+        return;
+      }
+      if (++ticks % 10 != 0) {
+        return;
+      }
       const uint64_t sent = state.sent.exchange(0);
       const uint64_t black = state.black.exchange(0);
       const uint64_t sampled = state.sampled.exchange(0);

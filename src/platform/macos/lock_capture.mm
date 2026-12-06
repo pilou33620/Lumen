@@ -103,8 +103,9 @@ void lock_capture_stop(lock_capture_t *capture) {
   capture->stopping = true;  // no new callback once stop has begun, even if the stream lingers
   capture->stop(capture->stream);
   if (dispatch_semaphore_wait(capture->stopped, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) != 0) {
-    // shortcut: a stream that never reports Stopped leaks its struct, queue and stream (the handler
-    // may still run and use them); rare, revisit if logs show stop timeouts.
+    // shortcut: a stream that never reports Stopped leaks its struct, queue and stream; rare,
+    // revisit if logs show stop timeouts. Still wait for a running callback: the caller frees its context.
+    dispatch_sync(capture->queue, ^ {});
     return;
   }
   dispatch_sync(capture->queue, ^ {});  // let the Stopped handler (and any frame before it) return

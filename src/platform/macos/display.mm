@@ -208,6 +208,9 @@ namespace platf {
     int fd {-1};  ///< Strategy 2 socket to the helper daemon, or -1.
     std::thread reader;  ///< Strategy 2 frame reader.
     std::atomic<bool> stopping {};  ///< Set before the socket is shut down on purpose.
+    std::atomic<bool> reader_done {};  ///< The reader thread has returned (stream closed or invalid).
+    bool helper_tried {};  ///< Strategy 1 already tried to hand over to strategy 2.
+    int helper_restarts {};  ///< Reconnections after the helper stream ended during this lock.
 
     /**
      * @brief Bind the source to the capture's guard and output frame layout.
@@ -271,10 +274,22 @@ namespace platf {
      */
     void poll() {
       const auto now = std::chrono::steady_clock::now();
-      if (in_process && !saw_content && (black_frames >= 10 || now - in_process_start >= std::chrono::seconds {1})) {
+      if (in_process && !saw_content && !helper_tried && (black_frames >= 10 || now - in_process_start >= std::chrono::seconds {1})) {
+        helper_tried = true;
         BOOST_LOG(warning) << "Lock screen: in-process capture showed only black ("sv << black_frames.load() << " frames), switching to the lock screen helper"sv;
-        lock_capture_stop(in_process);
-        in_process = nullptr;
+        if (start_helper()) {
+          lock_capture_stop(in_process);
+          in_process = nullptr;
+        } else {
+          // Without the helper, keep the in-process capture: the black may only be the locking fade.
+          BOOST_LOG(info) << "Lock screen: keeping the in-process capture"sv;
+        }
+      }
+      // The helper's capture process ends on an unlock race, a slow reader or a restart: reconnect.
+      if (fd >= 0 && reader_done && helper_restarts < 3) {
+        ++helper_restarts;
+        stop_helper();
+        BOOST_LOG(info) << "Lock screen: reconnecting to the lock screen helper (attempt "sv << helper_restarts << ")"sv;
         start_helper();
       }
 
@@ -290,6 +305,13 @@ namespace platf {
     void stop() {
       lock_capture_stop(in_process);
       in_process = nullptr;
+      stop_helper();
+    }
+
+    /**
+     * @brief Stop strategy 2; returns once the reader thread has finished.
+     */
+    void stop_helper() {
       if (fd >= 0) {
         stopping = true;
         shutdown(fd, SHUT_RDWR);  // wakes the reader's blocking recv
@@ -334,12 +356,14 @@ namespace platf {
 
     /**
      * @brief Strategy 2: connect to the root helper daemon and start the reader thread.
+     *
+     * @return False when the helper could not be reached.
      */
-    void start_helper() {
+    bool start_helper() {
       const int s = socket(AF_UNIX, SOCK_STREAM, 0);
       if (s < 0) {
         BOOST_LOG(error) << "Lock screen: socket() failed: "sv << std::strerror(errno);
-        return;
+        return false;
       }
       int one = 1;
       setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -350,21 +374,25 @@ namespace platf {
       if (connect(s, (const sockaddr *) &addr, sizeof(addr)) != 0) {
         BOOST_LOG(warning) << "Lock screen helper is not installed or refused the connection (run the Lumax installer again): "sv << LUMEN_LOCK_SOCKET_PATH << ": "sv << std::strerror(errno);
         close(s);
-        return;
+        return false;
       }
 
       const lock_request_t request {LUMEN_LOCK_MAGIC, LUMEN_LOCK_VERSION, display_id, (std::uint32_t) width, (std::uint32_t) height, source_format, fps};
       if (send(s, &request, sizeof(request), 0) != (ssize_t) sizeof(request)) {
         BOOST_LOG(error) << "Lock screen: could not send the request to the lock screen helper: "sv << std::strerror(errno);
         close(s);
-        return;
+        return false;
       }
 
       fd = s;
+      stopping = false;
+      reader_done = false;
       reader = std::thread([this]() {
         read_helper_frames();
+        reader_done = true;
       });
       BOOST_LOG(info) << "Lock screen: streaming display "sv << display_id << " from the lock screen helper at "sv << fps << " fps"sv;
+      return true;
     }
 
     /**
@@ -840,6 +868,7 @@ namespace platf {
         // A session started on a locked Mac: stream the lock screen until it is unlocked, then
         // reinit so ScreenCaptureKit is started again on the unlocked desktop.
         BOOST_LOG(warning) << "SCCapture could not start while the screen is locked, streaming the lock screen until it is unlocked"sv;
+        [sc_capture stopCapture];  // a start that completes late must not push frames alongside the lock source
         lock_source = std::make_unique<lock_source_t>(guard, sc_capture.frameWidth, sc_capture.frameHeight, sc_capture.pixelFormat);
         lock_source->start(display_id, (std::uint32_t) std::clamp(sc_capture.frameRate, 1, (int) LUMEN_LOCK_MAX_FPS));
         while (lock_capture_screen_locked()) {

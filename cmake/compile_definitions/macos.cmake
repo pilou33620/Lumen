@@ -111,11 +111,11 @@ add_executable(lumen_lock_helper
         "${CMAKE_SOURCE_DIR}/src/platform/macos/lock_helper.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/lock_capture.mm")
 target_include_directories(lumen_lock_helper PRIVATE "${CMAKE_SOURCE_DIR}")
-# The only client the daemon accepts: the Lumen executable beside it ("Lumax" inside the app bundle).
+# The only client the daemon accepts. A constant path: the daemon itself runs from a root-only copy.
 if(SUNSHINE_BUILD_HOMEBREW)
-    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_EXECUTABLE_NAME="lumen")
+    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_PEER_PATH="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/lumen")
 else()
-    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_EXECUTABLE_NAME="${MACOS_APP_NAME}")
+    target_compile_definitions(lumen_lock_helper PRIVATE LUMEN_PEER_PATH="/Applications/${MACOS_APP_NAME}.app/Contents/MacOS/${MACOS_APP_NAME}")
 endif()
 target_link_libraries(lumen_lock_helper PRIVATE
         "-framework Foundation"

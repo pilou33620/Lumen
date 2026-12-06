@@ -17,6 +17,7 @@ namespace {
   constexpr NSString *const kApplicationsDir = @"/Applications";
   constexpr NSString *const kLockHelperLabel = @PROJECT_FQDN ".lockscreen";
   constexpr NSString *const kLockHelperPlist = @"/Library/LaunchDaemons/" PROJECT_FQDN ".lockscreen.plist";
+  constexpr NSString *const kLockHelperBinary = @"/Library/PrivilegedHelperTools/" PROJECT_FQDN ".lockscreen";
 
   /**
    * @brief Display a modal alert on the active application and return the clicked button response.
@@ -301,15 +302,23 @@ namespace {
 
     // Otherwise one AppleScript administrator prompt does everything. The helper is stopped before
     // its binary is replaced; its own failure prints a marker instead of failing the app install.
+    // The root daemon runs a root-owned copy, taken from the read-only DMG: the copy in
+    // /Applications can be replaced by the user, which would hand them root.
     NSString *const plist = shell_quote(kLockHelperPlist);
+    NSString *const binary = shell_quote(kLockHelperBinary);
     NSString *const helper_cmd = install_helper
-      ? [NSString stringWithFormat:@"{ /bin/mkdir -p /Library/Logs/Lumax && /bin/cp %@ %@ && /usr/sbin/chown root:wheel %@ && /bin/chmod 644 %@ && /bin/launchctl bootstrap system %@; } >/dev/null 2>&1 || echo helper_failed",
-                                   shell_quote([target_path stringByAppendingFormat:@"/Contents/Resources/%@", kLockHelperPlist.lastPathComponent]),
+      ? [NSString stringWithFormat:@"{ /bin/mkdir -p /Library/PrivilegedHelperTools && /bin/cp %@ %@ && /usr/sbin/chown root:wheel %@ && /bin/chmod 755 %@ && "
+                                    "/bin/cp %@ %@ && /usr/sbin/chown root:wheel %@ && /bin/chmod 644 %@ && /bin/launchctl bootstrap system %@; } >/dev/null 2>&1 || echo helper_failed",
+                                   shell_quote([source_path stringByAppendingString:@"/Contents/MacOS/lumen_lock_helper"]),
+                                   binary,
+                                   binary,
+                                   binary,
+                                   shell_quote([source_path stringByAppendingFormat:@"/Contents/Resources/%@", kLockHelperPlist.lastPathComponent]),
                                    plist,
                                    plist,
                                    plist,
                                    plist]
-      : [NSString stringWithFormat:@"/bin/rm -f %@ || echo helper_failed", plist];
+      : [NSString stringWithFormat:@"/bin/rm -f %@ %@ || echo helper_failed", plist, binary];
     NSString *const shell_cmd = [NSString
       stringWithFormat:@"/bin/launchctl bootout system/%@ >/dev/null 2>&1; "
                        "(/bin/rm -rf %@ && /usr/bin/ditto %@ %@ && (/usr/bin/xattr -dr com.apple.quarantine %@ || true)) || exit 1; %@",

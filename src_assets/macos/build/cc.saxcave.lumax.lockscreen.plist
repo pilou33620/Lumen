@@ -6,7 +6,7 @@
   <string>cc.saxcave.lumax.lockscreen</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Applications/Lumax.app/Contents/MacOS/lumen_lock_helper</string>
+    <string>/Library/PrivilegedHelperTools/cc.saxcave.lumax.lockscreen</string>
     <string>--daemon</string>
   </array>
   <key>RunAtLoad</key>
@@ -14,9 +14,9 @@
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>/Library/Logs/Lumax/lock_helper.log</string>
+  <string>/var/log/cc.saxcave.lumax.lockscreen.log</string>
   <key>StandardErrorPath</key>
-  <string>/Library/Logs/Lumax/lock_helper.log</string>
+  <string>/var/log/cc.saxcave.lumax.lockscreen.log</string>
   <key>ProcessType</key>
   <string>Interactive</string>
 </dict>
