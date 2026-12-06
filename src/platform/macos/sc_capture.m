@@ -260,7 +260,7 @@ API_AVAILABLE(macos(12.3))
             dispatch_semaphore_signal(sem);
         }];
 
-        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
         dispatch_release(sem);
 
         if (success) {
@@ -407,10 +407,17 @@ API_AVAILABLE(macos(12.3))
             dispatch_semaphore_signal(startSemaphore);
         }];
 
-        dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+        // A freshly created (HiDPI) virtual display can take several seconds to start: 3 s was too short
+        // and failed every session on a Mac mini running macOS 27.
+        if (dispatch_semaphore_wait(startSemaphore, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
+            NSLog(@"[SCCapture] Capture start timed out after 10 s");
+        }
         dispatch_release(startSemaphore);
 
         if (!startSuccess) {
+            // A start that completes late must not leave a stream pushing frames nobody waits for.
+            [self.stream stopCaptureWithCompletionHandler:^(NSError *stopError) {}];
+            self.stream = nil;
             return nil;
         }
 
