@@ -316,9 +316,24 @@ namespace platf {
   namespace {
     std::mutex display_awake_mutex;
     IOPMAssertionID display_awake = kIOPMNullAssertionID;  ///< Held while streaming.
+    IOPMAssertionID user_activity = kIOPMNullAssertionID;  ///< Reused by every wake request.
+
+    /**
+     * @brief Wake a sleeping display, virtual ones included.
+     *
+     * Preventing idle sleep does not wake a display that is already off, and a capture of a
+     * sleeping display is black. Declaring user activity is the documented way to light it up.
+     */
+    void wake_display() {
+      const std::scoped_lock lock(display_awake_mutex);
+      if (IOPMAssertionDeclareUserActivity(CFSTR("Lumax: connexion d'un client"), kIOPMUserActiveLocal, &user_activity) != kIOReturnSuccess) {
+        BOOST_LOG(warning) << "Could not wake the display for the stream"sv;
+      }
+    }
   }  // namespace
 
   void streaming_will_start() {
+    wake_display();
     // Gamepad reports do not count as user activity, so a controller-only session would let the
     // (virtual) display sleep after the "turn display off" delay and freeze the stream.
     const std::scoped_lock lock(display_awake_mutex);
@@ -347,6 +362,8 @@ namespace platf {
   }
 
   std::uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
+    // Before the display is looked for: a client connecting to a Mac whose display slept got black.
+    wake_display();
     @autoreleasepool {  // the nvhttp thread has no pool of its own
       return ::virtual_display_create(width, height, fps, hidpi);
     }
