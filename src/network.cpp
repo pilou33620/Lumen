@@ -204,6 +204,16 @@ namespace net {
     }
   }
 
+  bool is_tailscale_address(boost::asio::ip::address address) {
+    static const auto tailscale_v4 = ip::make_network_v4("100.64.0.0/10"sv);
+    static const auto tailscale_v6 = ip::make_network_v6("fd7a:115c:a1e0::/48"sv);
+    address = normalize_address(address);
+    if (address.is_v4()) {
+      return tailscale_v4.hosts().find(address.to_v4()) != tailscale_v4.hosts().end();
+    }
+    return tailscale_v6.hosts().find(address.to_v6()) != tailscale_v6.hosts().end();
+  }
+
   /**
    * @brief Create an ENet host with the requested address family.
    */

@@ -26,6 +26,7 @@
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <mach-o/dyld.h>
 #include <mutex>
@@ -850,6 +851,15 @@ namespace platf {
 
     msg.msg_controllen = cmbuflen;
 
+    // A source address that vanished (IPv6 temporary address rotated, DHCP or Tailscale renewal) is
+    // not pinned for a second, so each packet does not first fail on it. Per thread: no lock.
+    thread_local boost::asio::ip::address vanished_source;
+    thread_local std::chrono::steady_clock::time_point vanished_until;
+    if (send_info.source_address == vanished_source && std::chrono::steady_clock::now() < vanished_until) {
+      msg.msg_control = nullptr;
+      msg.msg_controllen = 0;
+    }
+
     auto bytes_sent = sendmsg(sockfd, &msg, 0);
 
     // If there's no send buffer space, wait for some to be available
@@ -868,19 +878,27 @@ namespace platf {
       bytes_sent = sendmsg(sockfd, &msg, 0);
     }
 
-    if (bytes_sent < 0 && errno == EADDRNOTAVAIL) {
-      // The local address the client connected to is gone (IPv6 temporary address rotated, DHCP or
-      // Tailscale renewal): let the kernel pick a source instead of failing every packet.
+    if (bytes_sent < 0 && errno == EADDRNOTAVAIL && msg.msg_control) {
+      // The local address the client connected to is gone: let the kernel pick a source.
+      vanished_source = send_info.source_address;
+      vanished_until = std::chrono::steady_clock::now() + 1s;
       msg.msg_control = nullptr;
       msg.msg_controllen = 0;
       bytes_sent = sendmsg(sockfd, &msg, 0);
     }
 
     if (bytes_sent < 0) {
-      // One line per packet flooded the log (hundreds per second): report the first and every 1000th.
-      static std::atomic<std::uint64_t> send_failures {};
-      if (const auto failures = send_failures.fetch_add(1, std::memory_order_relaxed); failures % 1000 == 0) {
-        BOOST_LOG(warning) << "sendmsg() failed: "sv << errno << " ("sv << std::strerror(errno) << "), "sv << failures + 1 << " failures so far"sv;
+      const int error = errno;
+      // One line per packet flooded the log (hundreds per second): at most one line every 5 s, with
+      // the failures since the previous line, so a later outage is reported as soon as it starts.
+      static std::atomic<std::uint64_t> unreported_failures {};
+      static std::atomic<std::chrono::steady_clock::rep> next_report {};
+      unreported_failures.fetch_add(1, std::memory_order_relaxed);
+      const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+      auto due = next_report.load(std::memory_order_relaxed);
+      if (now >= due && next_report.compare_exchange_strong(due, now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(5s).count(), std::memory_order_relaxed)) {
+        BOOST_LOG(warning) << "sendmsg() failed: "sv << error << " ("sv << std::strerror(error) << "), "sv
+                           << unreported_failures.exchange(0, std::memory_order_relaxed) << " failure(s) since the last report"sv;
       }
       return false;
     }

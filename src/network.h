@@ -165,6 +165,15 @@ namespace net {
   int encryption_mode_for_address(boost::asio::ip::address address);
 
   /**
+   * @brief Whether a client at this address goes through Tailscale.
+   * @details Tailscale (WireGuard, 1280 MTU) uses 100.64.0.0/10 and fd7a:115c:a1e0::/48, which
+   *          from_address() counts as LAN.
+   * @param address The client's address.
+   * @return true for a Tailscale address.
+   */
+  bool is_tailscale_address(boost::asio::ip::address address);
+
+  /**
    * @brief Returns a string for use as the instance name for mDNS.
    * @param hostname The hostname to use for instance name generation.
    * @return Hostname-based instance name or "Sunshine" if hostname is invalid.

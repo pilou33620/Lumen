@@ -200,3 +200,21 @@ TEST_F(BindAddressTest, WildcardAddressFunction) {
   ASSERT_EQ(net::af_to_any_address_string(net::af_e::IPV4), "0.0.0.0");
   ASSERT_EQ(net::af_to_any_address_string(net::af_e::BOTH), "::");
 }
+
+/**
+ * @brief Tailscale addresses get the packetsize limit; plain LAN and Internet addresses are not Tailscale.
+ */
+TEST(TailscaleAddressTest, MatchesOnlyTailscaleRanges) {
+  using boost::asio::ip::make_address;
+  EXPECT_TRUE(net::is_tailscale_address(make_address("100.100.1.2")));
+  EXPECT_TRUE(net::is_tailscale_address(make_address("100.64.0.1")));
+  EXPECT_TRUE(net::is_tailscale_address(make_address("100.127.255.254")));
+  EXPECT_TRUE(net::is_tailscale_address(make_address("::ffff:100.100.1.2")));  // IPv4-mapped
+  EXPECT_TRUE(net::is_tailscale_address(make_address("fd7a:115c:a1e0::1")));
+  EXPECT_FALSE(net::is_tailscale_address(make_address("100.128.0.1")));
+  EXPECT_FALSE(net::is_tailscale_address(make_address("100.63.255.254")));
+  EXPECT_FALSE(net::is_tailscale_address(make_address("192.168.1.10")));
+  EXPECT_FALSE(net::is_tailscale_address(make_address("8.8.8.8")));
+  EXPECT_FALSE(net::is_tailscale_address(make_address("fd7a:115c:a1e1::1")));
+  EXPECT_FALSE(net::is_tailscale_address(make_address("fe80::1")));
+}

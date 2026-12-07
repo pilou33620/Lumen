@@ -1079,30 +1079,6 @@ namespace rtsp_stream {
    * @param session Active streaming or pairing session for the request.
    * @param req Parsed RTSP request being handled.
    */
-  /**
-   * @brief Whether the packetsize limit applies to this client: Tailscale, WAN, or an unknown peer.
-   */
-  static bool packet_limit_applies(const tcp::socket &sock) {
-    boost::system::error_code ec;
-    const auto endpoint = sock.remote_endpoint(ec);
-    if (ec) {
-      return true;
-    }
-    const auto addr = net::normalize_address(endpoint.address());
-    if (addr.is_v4()) {
-      if ((addr.to_v4().to_uint() & 0xFFC00000U) == 0x64400000U) {  // 100.64.0.0/10
-        return true;
-      }
-    } else {
-      const auto bytes = addr.to_v6().to_bytes();
-      constexpr std::array<unsigned char, 6> tailscale_v6 {0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0};
-      if (std::equal(tailscale_v6.begin(), tailscale_v6.end(), bytes.begin())) {
-        return true;
-      }
-    }
-    return net::from_address(addr.to_string()) == net::WAN;
-  }
-
   void cmd_announce(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
     OPTION_ITEM option {};
 
@@ -1197,10 +1173,18 @@ namespace rtsp_stream {
         config.encryptionFlagsEnabled |= SS_ENC_AUDIO;
       }
 
+      // The path is the address the client reached us from: a Moonlight that connected to the Mac's
+      // LAN address is LAN even if Tailscale runs on both devices.
+      boost::system::error_code endpoint_ec;
+      const auto client_address = net::normalize_address(sock.remote_endpoint(endpoint_ec).address());
+      const bool tailscale = !endpoint_ec && net::is_tailscale_address(client_address);
+      const auto net_type = endpoint_ec ? net::WAN : net::from_address(client_address.to_string());
+      BOOST_LOG(info) << "Client "sv << (endpoint_ec ? "?"s : client_address.to_string()) << " connected over "sv
+                      << (tailscale ? "tailscale"sv : endpoint_ec ? "an unknown path"sv : net::to_enum_string(net_type));
+
       // Limit the packetsize to avoid fragmentation with clients that cannot configure this value.
-      // Only tunnels and WAN need it: Tailscale (WireGuard, 1280 MTU) uses 100.64.0.0/10 and
-      // fd7a:115c:a1e0::/48, which clients treat as local; a plain LAN keeps the client's size.
-      if (config::stream.packetsize && config::stream.packetsize < config.packetsize && packet_limit_applies(sock)) {
+      // Only tunnels and WAN need it (Tailscale is WireGuard, 1280 MTU); a plain LAN keeps the client's size.
+      if (config::stream.packetsize && config::stream.packetsize < config.packetsize && (tailscale || net_type == net::WAN)) {
         if (config::stream.packetsize < config::PACKETSIZE_MIN || config::stream.packetsize > config::PACKETSIZE_MAX) {
           BOOST_LOG(warning) << "packetsize range: ["sv << config::PACKETSIZE_MIN << "-"sv << config::PACKETSIZE_MAX
                              << "] invalid value: "sv << config::stream.packetsize;
