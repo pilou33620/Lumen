@@ -1179,7 +1179,11 @@ namespace rtsp_stream {
       const auto client_address = net::normalize_address(sock.remote_endpoint(endpoint_ec).address());
       const bool tailscale = !endpoint_ec && net::is_tailscale_address(client_address);
       const auto net_type = endpoint_ec ? net::WAN : net::from_address(client_address.to_string());
-      BOOST_LOG(info) << "Client "sv << (endpoint_ec ? "?"s : client_address.to_string()) << " connected over "sv
+      // The local address names the Mac's interface it came in on (Ethernet, Wi-Fi or Tailscale).
+      boost::system::error_code local_ec;
+      const auto local_address = net::normalize_address(sock.local_endpoint(local_ec).address());
+      BOOST_LOG(info) << "Client "sv << (endpoint_ec ? "?"s : client_address.to_string()) << " connected to "sv
+                      << (local_ec ? "?"s : local_address.to_string()) << " over "sv
                       << (tailscale ? "tailscale"sv : endpoint_ec ? "an unknown path"sv : net::to_enum_string(net_type));
 
       // Limit the packetsize to avoid fragmentation with clients that cannot configure this value.
