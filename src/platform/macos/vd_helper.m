@@ -19,6 +19,8 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include "vd_mode_policy.h"
+
 // Private CGVirtualDisplay API interface declarations (macOS 14+)
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(unsigned int)width height:(unsigned int)height refreshRate:(double)refreshRate;
@@ -322,41 +324,17 @@ static CGError setSessionMode(CGDirectDisplayID displayID, CGDisplayModeRef mode
 static CGDirectDisplayID watchedID = 0;
 static CGDisplayModeRef wantedMode = NULL;
 static pid_t modeChangerPid = 0;  // app that was frontmost when the mode left wantedMode
-static CFAbsoluteTime modeChangedAt = 0;
-// A game launched from Steam or the EA app often switches the mode before it comes to the front.
-static const CFTimeInterval kLateActivationWindow = 5.0;
 
+/**
+ * @brief Whether two modes have the same size in points and in pixels.
+ * @param a First mode.
+ * @param b Second mode.
+ * @return true when they match.
+ */
 static BOOL sameMode(CGDisplayModeRef a, CGDisplayModeRef b) {
   return CGDisplayModeGetWidth(a) == CGDisplayModeGetWidth(b) && CGDisplayModeGetHeight(a) == CGDisplayModeGetHeight(b) &&
          CGDisplayModeGetPixelWidth(a) == CGDisplayModeGetPixelWidth(b) &&
          CGDisplayModeGetPixelHeight(a) == CGDisplayModeGetPixelHeight(b);
-}
-
-static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *userInfo) {
-  (void)userInfo;
-  if (display != watchedID || !wantedMode || !(flags & kCGDisplaySetModeFlag) || (flags & kCGDisplayBeginConfigurationFlag)) {
-    return;
-  }
-  CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
-  if (!current) return;
-  if (sameMode(current, wantedMode)) {
-    modeChangerPid = 0;
-  } else {
-    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
-    NSString *bundle = app.bundleIdentifier;
-    if ([bundle isEqualToString:@"com.apple.systempreferences"] || [bundle isEqualToString:@"com.apple.controlcenter"]) {
-      // The user picked this resolution in System Settings or Control Center: keep it.
-      CGDisplayModeRelease(wantedMode);
-      wantedMode = CGDisplayModeRetain(current);
-      modeChangerPid = 0;
-    } else {
-      modeChangerPid = app.processIdentifier;
-      modeChangedAt = CFAbsoluteTimeGetCurrent();
-    }
-    fprintf(stderr, "[vd_helper] Mode changed to %zux%zu by %s (pid=%d)\n", CGDisplayModeGetWidth(current),
-            CGDisplayModeGetHeight(current), bundle.UTF8String ?: "?", app.processIdentifier);
-  }
-  CGDisplayModeRelease(current);
 }
 
 /**
@@ -374,6 +352,74 @@ static void restoreWantedMode(const char *why) {
           CGDisplayModeGetHeight(wantedMode), err);
 }
 
+/**
+ * @brief Whether the app was launched within the last minute.
+ * @param app The app.
+ * @return true for a recent launch.
+ */
+static BOOL launchedRecently(NSRunningApplication *app) {
+  return app.launchDate && app.launchDate.timeIntervalSinceNow > -60;
+}
+
+/**
+ * @brief React to the virtual display's current mode, see vd_mode_action().
+ */
+static void evaluateMode(void) {
+  CGDisplayModeRef current = CGDisplayCopyDisplayMode(watchedID);
+  if (!current || !wantedMode) {
+    CGDisplayModeRelease(current);
+    return;
+  }
+  NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+  NSString *bundle = front.bundleIdentifier;
+  const BOOL settings = [bundle isEqualToString:@"com.apple.systempreferences"] || [bundle isEqualToString:@"com.apple.controlcenter"];
+  const BOOL wanted = sameMode(current, wantedMode);
+  const vd_mode_action_t action = vd_mode_action(wanted, settings, modeChangerPid, modeChangerPid != 0 && kill(modeChangerPid, 0) == 0,
+                                                 front.processIdentifier, launchedRecently(front));
+  if (!wanted) {
+    fprintf(stderr, "[vd_helper] Mode is %zux%zu, front %s (pid=%d), credited pid=%d: action %d\n", CGDisplayModeGetWidth(current),
+            CGDisplayModeGetHeight(current), bundle.UTF8String ?: "?", front.processIdentifier, modeChangerPid, (int)action);
+  }
+  switch (action) {
+    case VD_MODE_KEEP:
+      if (wanted) modeChangerPid = 0;
+      break;
+    case VD_MODE_ADOPT:
+      CGDisplayModeRelease(wantedMode);
+      wantedMode = CGDisplayModeRetain(current);
+      modeChangerPid = 0;
+      break;
+    case VD_MODE_CREDIT_FRONT:
+      modeChangerPid = front.processIdentifier;
+      break;
+    case VD_MODE_RESTORE:
+      restoreWantedMode("mode left by a game");
+      break;
+  }
+  CGDisplayModeRelease(current);
+}
+
+/**
+ * @brief CoreGraphics reconfiguration callback: look at the virtual display's mode once a switch is done.
+ * @param display Display that changed.
+ * @param flags What changed.
+ * @param userInfo Unused.
+ */
+static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *userInfo) {
+  (void)userInfo;
+  if (display != watchedID || !(flags & kCGDisplaySetModeFlag) || (flags & kCGDisplayBeginConfigurationFlag)) {
+    return;
+  }
+  // Later, on the main loop: no reconfiguration from inside this callback, and the frontmost app settles first.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    evaluateMode();
+  });
+}
+
+/**
+ * @brief Keep the session's mode on the virtual display while games switch it, see vd_mode_action().
+ * @param displayID The virtual display, already in the session's mode.
+ */
 static void watchModeChanges(CGDirectDisplayID displayID) {
   watchedID = displayID;
   wantedMode = CGDisplayCopyDisplayMode(displayID);
@@ -396,10 +442,9 @@ static void watchModeChanges(CGDirectDisplayID displayID) {
                  queue:nil
             usingBlock:^(NSNotification *note) {
               NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+              // A game started from Steam or the EA app can switch the mode before it comes to the front.
               // Only an app launched just now: a Cmd-Tab to the Finder must not take over the change.
-              if (modeChangerPid == 0 || app.processIdentifier == modeChangerPid || !app.launchDate ||
-                  app.launchDate.timeIntervalSinceNow < -60 ||
-                  CFAbsoluteTimeGetCurrent() - modeChangedAt > kLateActivationWindow) {
+              if (modeChangerPid == 0 || app.processIdentifier == modeChangerPid || !launchedRecently(app)) {
                 return;
               }
               modeChangerPid = app.processIdentifier;
