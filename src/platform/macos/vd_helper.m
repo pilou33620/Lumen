@@ -335,6 +335,21 @@ static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSumm
   CGDisplayModeRelease(current);
 }
 
+/**
+ * @brief Put the display back in the session's mode unless it already is.
+ * @param why Logged reason.
+ */
+static void restoreWantedMode(const char *why) {
+  modeChangerPid = 0;
+  CGDisplayModeRef current = CGDisplayCopyDisplayMode(watchedID);
+  const BOOL differs = wantedMode && current && !sameMode(current, wantedMode);
+  CGDisplayModeRelease(current);
+  if (!differs) return;
+  CGError err = CGDisplaySetDisplayMode(watchedID, wantedMode, NULL);
+  fprintf(stderr, "[vd_helper] %s: restored %zux%zu: %d\n", why, CGDisplayModeGetWidth(wantedMode),
+          CGDisplayModeGetHeight(wantedMode), err);
+}
+
 static void watchModeChanges(CGDirectDisplayID displayID) {
   watchedID = displayID;
   wantedMode = CGDisplayCopyDisplayMode(displayID);
@@ -349,10 +364,7 @@ static void watchModeChanges(CGDirectDisplayID displayID) {
               if (modeChangerPid == 0 || (app.processIdentifier != modeChangerPid && kill(modeChangerPid, 0) == 0)) {
                 return;
               }
-              modeChangerPid = 0;
-              CGError err = CGDisplaySetDisplayMode(watchedID, wantedMode, NULL);
-              fprintf(stderr, "[vd_helper] %s quit, restored %zux%zu: %d\n", app.bundleIdentifier.UTF8String ?: "app",
-                      CGDisplayModeGetWidth(wantedMode), CGDisplayModeGetHeight(wantedMode), err);
+              restoreWantedMode(app.bundleIdentifier.UTF8String ?: "app quit");
             }];
 }
 
@@ -594,6 +606,10 @@ int main(int argc, const char *argv[]) {
       if (action != 0) {
         pendingMainAction = 0;
         if (action == 1) {
+          // A reused display may still be in a closed game's mode; a game still running keeps its own.
+          if (modeChangerPid == 0 || kill(modeChangerPid, 0) != 0) {
+            restoreWantedMode("display reused");
+          }
           makeVirtualDisplayMain(resultID, width);
         } else if (action == 2) {
           restoreOriginalMain(resultID, originalMainID);
