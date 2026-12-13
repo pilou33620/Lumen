@@ -302,6 +302,9 @@ static NSArray<CGVirtualDisplayMode *> *buildDisplayModes(int width, int height,
 static CGDirectDisplayID watchedID = 0;
 static CGDisplayModeRef wantedMode = NULL;
 static pid_t modeChangerPid = 0;  // app that was frontmost when the mode left wantedMode
+static CFAbsoluteTime modeChangedAt = 0;
+// A game launched from Steam or the EA app often switches the mode before it comes to the front.
+static const CFTimeInterval kLateActivationWindow = 5.0;
 
 static BOOL sameMode(CGDisplayModeRef a, CGDisplayModeRef b) {
   return CGDisplayModeGetWidth(a) == CGDisplayModeGetWidth(b) && CGDisplayModeGetHeight(a) == CGDisplayModeGetHeight(b) &&
@@ -328,6 +331,7 @@ static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSumm
       modeChangerPid = 0;
     } else {
       modeChangerPid = app.processIdentifier;
+      modeChangedAt = CFAbsoluteTimeGetCurrent();
     }
     fprintf(stderr, "[vd_helper] Mode changed to %zux%zu by %s (pid=%d)\n", CGDisplayModeGetWidth(current),
             CGDisplayModeGetHeight(current), bundle.UTF8String ?: "?", app.processIdentifier);
@@ -365,6 +369,22 @@ static void watchModeChanges(CGDirectDisplayID displayID) {
                 return;
               }
               restoreWantedMode(app.bundleIdentifier.UTF8String ?: "app quit");
+            }];
+  [NSWorkspace.sharedWorkspace.notificationCenter
+    addObserverForName:NSWorkspaceDidActivateApplicationNotification
+                object:nil
+                 queue:nil
+            usingBlock:^(NSNotification *note) {
+              NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+              // Only an app launched just now: a Cmd-Tab to the Finder must not take over the change.
+              if (modeChangerPid == 0 || app.processIdentifier == modeChangerPid || !app.launchDate ||
+                  app.launchDate.timeIntervalSinceNow < -60 ||
+                  CFAbsoluteTimeGetCurrent() - modeChangedAt > kLateActivationWindow) {
+                return;
+              }
+              modeChangerPid = app.processIdentifier;
+              fprintf(stderr, "[vd_helper] Mode change now attributed to %s (pid=%d), activated just after it\n",
+                      app.bundleIdentifier.UTF8String ?: "?", app.processIdentifier);
             }];
 }
 
