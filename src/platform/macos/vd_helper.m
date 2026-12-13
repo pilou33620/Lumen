@@ -298,6 +298,64 @@ static NSArray<CGVirtualDisplayMode *> *buildDisplayModes(int width, int height,
   return modes;
 }
 
+// The session's mode: a game that leaves the display in its own resolution gets it back when the game quits.
+static CGDirectDisplayID watchedID = 0;
+static CGDisplayModeRef wantedMode = NULL;
+static pid_t modeChangerPid = 0;  // app that was frontmost when the mode left wantedMode
+
+static BOOL sameMode(CGDisplayModeRef a, CGDisplayModeRef b) {
+  return CGDisplayModeGetWidth(a) == CGDisplayModeGetWidth(b) && CGDisplayModeGetHeight(a) == CGDisplayModeGetHeight(b) &&
+         CGDisplayModeGetPixelWidth(a) == CGDisplayModeGetPixelWidth(b) &&
+         CGDisplayModeGetPixelHeight(a) == CGDisplayModeGetPixelHeight(b);
+}
+
+static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *userInfo) {
+  (void)userInfo;
+  if (display != watchedID || !wantedMode || !(flags & kCGDisplaySetModeFlag) || (flags & kCGDisplayBeginConfigurationFlag)) {
+    return;
+  }
+  CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
+  if (!current) return;
+  if (sameMode(current, wantedMode)) {
+    modeChangerPid = 0;
+  } else {
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    NSString *bundle = app.bundleIdentifier;
+    if ([bundle isEqualToString:@"com.apple.systempreferences"] || [bundle isEqualToString:@"com.apple.controlcenter"]) {
+      // The user picked this resolution in System Settings or Control Center: keep it.
+      CGDisplayModeRelease(wantedMode);
+      wantedMode = CGDisplayModeRetain(current);
+      modeChangerPid = 0;
+    } else {
+      modeChangerPid = app.processIdentifier;
+    }
+    fprintf(stderr, "[vd_helper] Mode changed to %zux%zu by %s (pid=%d)\n", CGDisplayModeGetWidth(current),
+            CGDisplayModeGetHeight(current), bundle.UTF8String ?: "?", app.processIdentifier);
+  }
+  CGDisplayModeRelease(current);
+}
+
+static void watchModeChanges(CGDirectDisplayID displayID) {
+  watchedID = displayID;
+  wantedMode = CGDisplayCopyDisplayMode(displayID);
+  CGDisplayRegisterReconfigurationCallback(onDisplayReconfigured, NULL);
+  [NSWorkspace.sharedWorkspace.notificationCenter
+    addObserverForName:NSWorkspaceDidTerminateApplicationNotification
+                object:nil
+                 queue:nil
+            usingBlock:^(NSNotification *note) {
+              NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+              // kill(): also covers a launcher-started game whose recorded process is already gone
+              if (modeChangerPid == 0 || (app.processIdentifier != modeChangerPid && kill(modeChangerPid, 0) == 0)) {
+                return;
+              }
+              modeChangerPid = 0;
+              CGError err = CGDisplaySetDisplayMode(watchedID, wantedMode, NULL);
+              fprintf(stderr, "[vd_helper] %s quit, restored %zux%zu: %d\n", app.bundleIdentifier.UTF8String ?: "app",
+                      CGDisplayModeGetWidth(wantedMode), CGDisplayModeGetHeight(wantedMode), err);
+            }];
+}
+
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
     if (argc != 4 && argc != 5) {
@@ -480,6 +538,7 @@ int main(int argc, const char *argv[]) {
     // Ensure virtual display is at (0, 0) so it becomes CGMainDisplayID()
     makeVirtualDisplayMain(resultID, width);
     usleep(300000); // 300ms
+    watchModeChanges(resultID);
 
     // Step 3: If still not visible, try again after a longer wait
     uint32_t count = 0;
