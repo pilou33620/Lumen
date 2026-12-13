@@ -298,6 +298,26 @@ static NSArray<CGVirtualDisplayMode *> *buildDisplayModes(int width, int height,
   return modes;
 }
 
+/**
+ * @brief Switch the mode for the whole login session, not only for this process.
+ *
+ * CGDisplaySetDisplayMode only lasts for the calling process: when a game that switched the mode quits,
+ * macOS goes back to the session setting, which is the display's default 1x mode and not ours.
+ *
+ * @param displayID Display to switch.
+ * @param mode Mode to use.
+ * @return The CoreGraphics result.
+ */
+static CGError setSessionMode(CGDirectDisplayID displayID, CGDisplayModeRef mode) {
+  CGDisplayConfigRef config = NULL;
+  CGError err = CGBeginDisplayConfiguration(&config);
+  if (err != kCGErrorSuccess || !config) {
+    return err != kCGErrorSuccess ? err : kCGErrorFailure;
+  }
+  CGConfigureDisplayWithDisplayMode(config, displayID, mode, NULL);
+  return CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
+}
+
 // The session's mode: a game that leaves the display in its own resolution gets it back when the game quits.
 static CGDirectDisplayID watchedID = 0;
 static CGDisplayModeRef wantedMode = NULL;
@@ -349,7 +369,7 @@ static void restoreWantedMode(const char *why) {
   const BOOL differs = wantedMode && current && !sameMode(current, wantedMode);
   CGDisplayModeRelease(current);
   if (!differs) return;
-  CGError err = CGDisplaySetDisplayMode(watchedID, wantedMode, NULL);
+  CGError err = setSessionMode(watchedID, wantedMode);
   fprintf(stderr, "[vd_helper] %s: restored %zux%zu: %d\n", why, CGDisplayModeGetWidth(wantedMode),
           CGDisplayModeGetHeight(wantedMode), err);
 }
@@ -555,7 +575,7 @@ int main(int argc, const char *argv[]) {
           }
         }
         if (nativeMode) {
-          CGError modeErr = CGDisplaySetDisplayMode(resultID, nativeMode, NULL);
+          CGError modeErr = setSessionMode(resultID, nativeMode);
           fprintf(stderr, "[vd_helper] Switched to %dx%d at %dx scale: %d\n", wantW, wantH, keepHiDPI ? 2 : 1, modeErr);
         } else {
           fprintf(stderr, "[vd_helper] %dx%d mode backed by %dx%d not found, keeping the default mode\n", wantW, wantH, width, height);
