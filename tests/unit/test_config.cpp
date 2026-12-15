@@ -301,3 +301,43 @@ TEST(MacosHdrMetadataConfig, ReadsTheConfiguredLuminances) {
   config::video = original_video;
   config::modified_config_settings = original_modified_config_settings;
 }
+
+/**
+ * @brief The web UI certificate pair stays empty unless set, so the web UI keeps the pairing certificate.
+ */
+TEST(WebUiCertificateConfig, EmptyUnlessSetAndKeptAsWritten) {
+  const config::nvhttp_t original_nvhttp = config::nvhttp;
+  const decltype(config::modified_config_settings) original_modified_config_settings = config::modified_config_settings;
+
+  config::apply_config_for_test(""sv);
+  EXPECT_TRUE(config::nvhttp.webui_pkey.empty());
+  EXPECT_TRUE(config::nvhttp.webui_cert.empty());
+
+  config::apply_config_for_test("webui_pkey = /tmp/mac.ts.net.key\nwebui_cert = /tmp/mac.ts.net.crt\n"sv);
+  EXPECT_EQ(config::nvhttp.webui_pkey, "/tmp/mac.ts.net.key");
+  EXPECT_EQ(config::nvhttp.webui_cert, "/tmp/mac.ts.net.crt");
+
+  config::nvhttp = original_nvhttp;
+  config::modified_config_settings = original_modified_config_settings;
+}
+
+/**
+ * @brief pacing_mbps and adaptive_bitrate keep the previous behaviour unless set.
+ */
+TEST(NetworkPacingConfig, DefaultsKeepThePreviousBehaviour) {
+  const config::stream_t original_stream = config::stream;
+  const config::video_t original_video = config::video;
+  const decltype(config::modified_config_settings) original_modified_config_settings = config::modified_config_settings;
+
+  config::apply_config_for_test(""sv);
+  EXPECT_EQ(config::stream.pacing_mbps, 0);
+  EXPECT_FALSE(config::video.adaptive_bitrate);
+
+  config::apply_config_for_test("pacing_mbps = 300\nadaptive_bitrate = enabled\n"sv);
+  EXPECT_EQ(config::stream.pacing_mbps, 300);
+  EXPECT_TRUE(config::video.adaptive_bitrate);
+
+  config::stream = original_stream;
+  config::video = original_video;
+  config::modified_config_settings = original_modified_config_settings;
+}

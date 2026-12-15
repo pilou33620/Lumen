@@ -1772,8 +1772,9 @@ namespace config {
 
     path_f(vars, "pkey", nvhttp.pkey);
     path_f(vars, "cert", nvhttp.cert);
-    path_f(vars, "webui_pkey", nvhttp.webui_pkey);
-    path_f(vars, "webui_cert", nvhttp.webui_cert);
+    // Not path_f: it turns an empty value into the config folder, which the web UI would then load as a certificate.
+    string_f(vars, "webui_pkey", nvhttp.webui_pkey);
+    string_f(vars, "webui_cert", nvhttp.webui_cert);
     string_f(vars, "sunshine_name", nvhttp.sunshine_name);
     path_f(vars, "log_path", config::sunshine.log_file);
     path_f(vars, "file_state", nvhttp.file_state);
