@@ -2228,6 +2228,27 @@ supported on the current platform.
     </tr>
 </table>
 
+### webui_pkey
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The private key of [webui_cert](#webui_cert). Takes effect only when both are set.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">Empty, which uses [pkey](#pkey).</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            webui_pkey = /Users/me/.config/sunshine/mac.tailnet.ts.net.key
+            @endcode</td>
+    </tr>
+</table>
+
 ### webui_cert
 
 <table>
@@ -2250,27 +2271,6 @@ supported on the current platform.
         <td>Example</td>
         <td colspan="2">@code{}
             webui_cert = /Users/me/.config/sunshine/mac.tailnet.ts.net.crt
-            @endcode</td>
-    </tr>
-</table>
-
-### webui_pkey
-
-<table>
-    <tr>
-        <td>Description</td>
-        <td colspan="2">
-            The private key of [webui_cert](#webui_cert). Takes effect only when both are set.
-        </td>
-    </tr>
-    <tr>
-        <td>Default</td>
-        <td colspan="2">Empty, which uses [pkey](#pkey).</td>
-    </tr>
-    <tr>
-        <td>Example</td>
-        <td colspan="2">@code{}
-            webui_pkey = /Users/me/.config/sunshine/mac.tailnet.ts.net.key
             @endcode</td>
     </tr>
 </table>
