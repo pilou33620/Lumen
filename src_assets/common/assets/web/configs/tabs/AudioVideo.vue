@@ -125,6 +125,13 @@ const config = ref(props.config)
     ></Checkbox>
     <Checkbox v-if="platform === 'macos'"
               class="mb-3"
+              id="adaptive_bitrate"
+              locale-prefix="config"
+              v-model="config.adaptive_bitrate"
+              default="false"
+    ></Checkbox>
+    <Checkbox v-if="platform === 'macos'"
+              class="mb-3"
               id="show_cursor"
               locale-prefix="config"
               v-model="config.show_cursor"

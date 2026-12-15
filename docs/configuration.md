@@ -1677,6 +1677,36 @@ supported on the current platform.
     </tr>
 </table>
 
+### adaptive_bitrate
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Lower the bitrate while the client reports lost frames, then restore it. Moonlight asks for a
+            new IDR frame or a reference frame invalidation each time it cannot decode a frame; two such
+            reports within a second lower the bitrate by a quarter, never below a quarter of the requested
+            bitrate. After five seconds without a report, the bitrate climbs back by a tenth of the
+            requested bitrate every two seconds. Reports in the first three seconds of a stream are
+            ignored. Each change is logged as `Adaptive bitrate: N kbps`.
+            @note{Applies to VideoToolbox (macOS) with the FFmpeg build from `third-party/ffmpeg-patches`,
+            which carries the patch that changes the bitrate of a running encoder.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            adaptive_bitrate = enabled
+            @endcode</td>
+    </tr>
+</table>
+
 ### minimum_fps_target
 
 <table>
@@ -2198,6 +2228,53 @@ supported on the current platform.
     </tr>
 </table>
 
+### webui_cert
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            A certificate for the web UI only. Pairing keeps using [cert](#cert), which Moonlight clients
+            have already pinned. Use it for a certificate browsers trust, such as one made by
+            `tailscale cert <mac>.<tailnet>.ts.net` (enable HTTPS certificates in the Tailscale admin
+            console first), so Safari on an iPad opens `https://<mac>.<tailnet>.ts.net:47990` without a
+            warning. Takes effect only when [webui_pkey](#webui_pkey) is also set, and after a restart.
+            Tailscale certificates expire after 90 days: run `tailscale cert` again to renew them.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">Empty, which uses [cert](#cert).</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            webui_cert = /Users/me/.config/sunshine/mac.tailnet.ts.net.crt
+            @endcode</td>
+    </tr>
+</table>
+
+### webui_pkey
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The private key of [webui_cert](#webui_cert). Takes effect only when both are set.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">Empty, which uses [pkey](#pkey).</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            webui_pkey = /Users/me/.config/sunshine/mac.tailnet.ts.net.key
+            @endcode</td>
+    </tr>
+</table>
+
 ### file_state
 
 <table>
@@ -2248,6 +2325,35 @@ supported on the current platform.
         <td>Example</td>
         <td colspan="2">@code{}
             fec_percentage = 20
+            @endcode</td>
+    </tr>
+</table>
+
+### pacing_mbps
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How fast each video frame leaves the host, in Mbps. The default sends at 800 Mbps (80% of
+            1 Gbps), which suits a wired client. A Wi-Fi access point that receives a burst faster than it
+            can transmit drops the end of it, which shows up as lost frames on the client. A lower rate
+            spreads each frame out, at the cost of the time it takes to send it: an 80 Mbps 120 fps stream
+            makes frames of about 83 KB, sent in 0.8 ms at 800 Mbps and in 2.2 ms at 300 Mbps.
+            The rate never goes below twice the stream bitrate, so frames cannot queue up behind each
+            other. Measure with `tools/motion-test` before keeping a lower value.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            0
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            pacing_mbps = 300
             @endcode</td>
     </tr>
 </table>

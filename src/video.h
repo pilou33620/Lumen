@@ -5,8 +5,10 @@
 #pragma once
 
 // standard includes
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 
@@ -451,6 +453,107 @@ namespace video {
      * @param last_frame Last frame.
      */
     virtual void invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
+
+    /**
+     * @brief Change the target bitrate of the running encoder, for encoders that accept it.
+     *
+     * @param bits_per_second New target bitrate.
+     */
+    virtual void set_bitrate(int64_t bits_per_second) {
+    }
+  };
+
+  /**
+   * @brief Lowers the stream bitrate while the client reports lost frames and restores it afterwards.
+   *
+   * The client asks for an IDR frame or a reference frame invalidation each time it cannot decode a
+   * frame. Two such reports within a second mean the link carries less than the stream needs, so the
+   * bitrate drops by a quarter (never below a quarter of the requested one). After five seconds without
+   * a report it climbs back by a tenth of the requested bitrate every two seconds. Reports in the first
+   * three seconds are ignored: every stream starts with an IDR request.
+   */
+  class adaptive_bitrate_t {
+  public:
+    using clock = std::chrono::steady_clock;  ///< Clock of the time points passed in.
+
+    /**
+     * @brief Start at the requested bitrate.
+     *
+     * @param max_bps Bitrate the client asked for, which is never exceeded.
+     */
+    explicit adaptive_bitrate_t(int64_t max_bps):
+        max_bps {max_bps},
+        current_bps {max_bps} {
+    }
+
+    /**
+     * @brief Record a lost-frame report from the client.
+     *
+     * @param now Time of the report.
+     */
+    void on_loss(clock::time_point now) {
+      if (!started || now < start + startup_grace) {
+        return;
+      }
+      if (now - window_start > loss_window) {
+        window_start = now;
+        losses_in_window = 0;
+      }
+      ++losses_in_window;
+      last_loss = now;
+    }
+
+    /**
+     * @brief Called once per frame; returns the new bitrate when it changes.
+     *
+     * @param now Time of the frame.
+     * @return The new bitrate in bits per second, or nothing when it stays the same.
+     */
+    std::optional<int64_t> on_frame(clock::time_point now) {
+      if (!started) {
+        started = true;
+        start = now;
+        last_change = now;
+        return std::nullopt;
+      }
+      auto target = current_bps;
+      if (losses_in_window >= 2 && now - last_change >= loss_window) {
+        target = std::max(current_bps * 3 / 4, max_bps / 4);
+        losses_in_window = 0;
+      } else if (current_bps < max_bps && now - last_loss >= recovery_delay && now - last_change >= step_delay) {
+        target = std::min(current_bps + max_bps / 10, max_bps);
+      }
+      if (target == current_bps) {
+        return std::nullopt;
+      }
+      current_bps = target;
+      last_change = now;
+      return current_bps;
+    }
+
+    /**
+     * @brief Current target bitrate.
+     *
+     * @return Bits per second.
+     */
+    int64_t bitrate() const {
+      return current_bps;
+    }
+
+  private:
+    static constexpr auto startup_grace = std::chrono::seconds(3);
+    static constexpr auto loss_window = std::chrono::seconds(1);
+    static constexpr auto recovery_delay = std::chrono::seconds(5);
+    static constexpr auto step_delay = std::chrono::seconds(2);
+
+    int64_t max_bps;
+    int64_t current_bps;
+    bool started = false;
+    clock::time_point start;
+    clock::time_point window_start;
+    clock::time_point last_loss;
+    clock::time_point last_change;
+    int losses_in_window = 0;
   };
 
   // encoders

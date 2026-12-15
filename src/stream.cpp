@@ -926,6 +926,23 @@ namespace stream {
   }  // namespace fec
 
   /**
+   * @brief Packets of one video frame to send per millisecond.
+   *
+   * Sending a frame as fast as the host can go suits a wired client, but a Wi-Fi access point that
+   * receives the burst faster than it can transmit drops the end of it. A lower rate spreads each frame
+   * out, at the cost of the time it takes to send it.
+   *
+   * @param pacing_mbps Configured rate in Mbps; 0 keeps the default of 800 Mbps (80% of 1 Gbps).
+   * @param stream_kbps Bitrate of the stream; the rate never goes below twice it, so frames cannot queue up.
+   * @param blocksize Bytes per packet.
+   * @return Packets per millisecond, at least 1.
+   */
+  std::size_t pacing_packets_per_ms(int pacing_mbps, int stream_kbps, std::size_t blocksize) {
+    auto mbps = std::max<std::int64_t>(pacing_mbps > 0 ? pacing_mbps : 800, 2LL * stream_kbps / 1000);
+    return std::max<std::size_t>(1, static_cast<std::size_t>(mbps * 1'000'000 / 1000 / blocksize / 8));
+  }
+
+  /**
    * @brief Combines two buffers and inserts new buffers at each slice boundary of the result.
    * @param insert_size The number of bytes to insert.
    * @param slice_size The number of bytes between insertions.
@@ -1665,8 +1682,7 @@ namespace stream {
       }
 
       try {
-        // Use around 80% of 1Gbps          1Gbps            percent    ms     packet      byte
-        size_t ratecontrol_packets_in_1ms = std::giga::num * 80 / 100 / 1000 / blocksize / 8;
+        size_t ratecontrol_packets_in_1ms = pacing_packets_per_ms(config::stream.pacing_mbps, session->config.monitor.bitrate, blocksize);
 
         // Send less than 64K in a single batch.
         // On Windows, batches above 64K seem to bypass SO_SNDBUF regardless of its size,

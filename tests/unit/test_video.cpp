@@ -674,3 +674,74 @@ TEST(FrameDrainSupportTest, TreatsMissingOptionsAsSupported) {
   EXPECT_FALSE(video::detail::frame_drain_unsupported(options));
   av_dict_free(&options);
 }
+
+namespace {
+  using abr_clock = video::adaptive_bitrate_t::clock;
+  constexpr int64_t abr_max = 100'000'000;
+}  // namespace
+
+TEST(AdaptiveBitrateTests, StartsAtTheRequestedBitrate) {
+  video::adaptive_bitrate_t abr {abr_max};
+  EXPECT_EQ(abr.bitrate(), abr_max);
+  EXPECT_FALSE(abr.on_frame(abr_clock::time_point {}));
+}
+
+TEST(AdaptiveBitrateTests, IgnoresReportsAtStartup) {
+  video::adaptive_bitrate_t abr {abr_max};
+  const abr_clock::time_point t0 {};
+  abr.on_frame(t0);
+  abr.on_loss(t0 + std::chrono::milliseconds(100));
+  abr.on_loss(t0 + std::chrono::milliseconds(200));
+  EXPECT_FALSE(abr.on_frame(t0 + std::chrono::seconds(2)));
+  EXPECT_EQ(abr.bitrate(), abr_max);
+}
+
+TEST(AdaptiveBitrateTests, OneReportIsNotEnough) {
+  video::adaptive_bitrate_t abr {abr_max};
+  const abr_clock::time_point t0 {};
+  abr.on_frame(t0);
+  abr.on_loss(t0 + std::chrono::seconds(10));
+  EXPECT_FALSE(abr.on_frame(t0 + std::chrono::seconds(11)));
+  abr.on_loss(t0 + std::chrono::seconds(12));  // outside the one-second window of the first
+  EXPECT_FALSE(abr.on_frame(t0 + std::chrono::milliseconds(12'100)));
+}
+
+TEST(AdaptiveBitrateTests, LowersOnRepeatedLossThenRecovers) {
+  video::adaptive_bitrate_t abr {abr_max};
+  const abr_clock::time_point t0 {};
+  abr.on_frame(t0);
+  abr.on_loss(t0 + std::chrono::milliseconds(10'000));
+  abr.on_loss(t0 + std::chrono::milliseconds(10'500));
+  EXPECT_EQ(abr.on_frame(t0 + std::chrono::milliseconds(10'510)), abr_max * 3 / 4);
+
+  // Still losing: another quarter, but not before a second has passed since the last change.
+  abr.on_loss(t0 + std::chrono::milliseconds(10'600));
+  abr.on_loss(t0 + std::chrono::milliseconds(10'700));
+  EXPECT_FALSE(abr.on_frame(t0 + std::chrono::milliseconds(10'800)));
+  EXPECT_EQ(abr.on_frame(t0 + std::chrono::milliseconds(11'600)), abr_max * 3 / 4 * 3 / 4);
+
+  // Five seconds after the last report it climbs a tenth at a time, two seconds apart, up to the maximum.
+  EXPECT_FALSE(abr.on_frame(t0 + std::chrono::milliseconds(15'000)));
+  EXPECT_EQ(abr.on_frame(t0 + std::chrono::milliseconds(15'700)), abr_max * 3 / 4 * 3 / 4 + abr_max / 10);
+  EXPECT_FALSE(abr.on_frame(t0 + std::chrono::milliseconds(16'000)));
+  auto t = t0 + std::chrono::milliseconds(15'700);
+  for (int i = 0; i < 10; ++i) {
+    t += std::chrono::seconds(2);
+    abr.on_frame(t);
+  }
+  EXPECT_EQ(abr.bitrate(), abr_max);
+}
+
+TEST(AdaptiveBitrateTests, NeverBelowAQuarter) {
+  video::adaptive_bitrate_t abr {abr_max};
+  const abr_clock::time_point t0 {};
+  abr.on_frame(t0);
+  auto t = t0 + std::chrono::seconds(10);
+  for (int i = 0; i < 20; ++i) {
+    abr.on_loss(t);
+    abr.on_loss(t + std::chrono::milliseconds(1));
+    t += std::chrono::seconds(1);
+    abr.on_frame(t);
+  }
+  EXPECT_EQ(abr.bitrate(), abr_max / 4);
+}

@@ -29,6 +29,19 @@ The Lumen side is `vt_drain`, passed as `frame_drain` to the three VideoToolbox 
 dictionary entries after `avcodec_open2()` are checked, so an unpatched FFmpeg logs one warning
 instead of silently losing the improvement.
 
+## videotoolbox/02-runtime-bitrate.patch
+
+Lets an application change `bit_rate` (and `rc_max_rate`) on an open VideoToolbox encoder: before each
+frame the encoder compares the context's bitrate with the one the session runs at and, when they
+differ, sets `AverageBitRate` (or `ConstantBitRate`) and `DataRateLimits` on the running session.
+Without it FFmpeg reads the bitrate once, when the encoder opens, so following the network would mean
+reopening the encoder and sending a new IDR frame each time. A refusal is logged once
+(`Changing the bitrate of a running session failed`) and the session keeps its last bitrate.
+
+The Lumen side is `adaptive_bitrate`: `video::adaptive_bitrate_t` lowers the bitrate when Moonlight
+reports lost frames and `set_bitrate()` writes it to the codec context. `build-bundle.sh` applies
+every patch in this directory in name order and checks that both are inside the rebuilt library.
+
 ### Carrying the patch in a build-deps fork
 
 Verified locally: the patch applies to FFmpeg `release/9.0` with line offsets only, which is the line

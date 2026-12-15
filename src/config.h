@@ -275,6 +275,7 @@ namespace config {
     bool show_cursor;  ///< Whether to show the cursor in the captured stream.
 
     int max_bitrate;  ///< Maximum bitrate ceiling in kbps for bitrate requested from the client.
+    bool adaptive_bitrate;  ///< Lower the bitrate while the client reports lost frames, then restore it.
     double minimum_fps_target;  ///< Lowest framerate that will be used when streaming. Range 0-1000, 0 = half of client's requested framerate.
   };
 
@@ -317,6 +318,8 @@ namespace config {
 
     // Limit the packetsize to avoid fragmentation on a low MTU link
     int packetsize;  ///< Maximum payload size for network packets.
+
+    int pacing_mbps;  ///< Rate in Mbps at which each video frame is sent; 0 keeps the default of 800.
   };
 
   /**
@@ -335,6 +338,9 @@ namespace config {
     std::string file_state;  ///< Path to the persisted Sunshine state file.
 
     std::string external_ip;  ///< External address advertised to clients when configured.
+
+    std::string webui_pkey;  ///< Private key for the web UI only; empty uses pkey.
+    std::string webui_cert;  ///< Certificate for the web UI only (such as a Tailscale certificate); empty uses cert.
   };
 
   /**

@@ -529,6 +529,19 @@ namespace video {
       request_idr_frame();
     }
 
+    /**
+     * @brief Change the target bitrate; Lumen's patched VideoToolbox encoder applies it before the next frame.
+     *
+     * @param bits_per_second New target bitrate.
+     */
+    void set_bitrate(int64_t bits_per_second) override {
+      avcodec_ctx->bit_rate = bits_per_second;
+      avcodec_ctx->rc_max_rate = bits_per_second;
+      if (avcodec_ctx->rc_min_rate) {
+        avcodec_ctx->rc_min_rate = bits_per_second;
+      }
+    }
+
     avcodec_ctx_t avcodec_ctx;  ///< FFmpeg codec context owned by the encode session.
     std::unique_ptr<platf::avcodec_encode_device_t> device;  ///< Platform device used by the FFmpeg hardware encoder.
 
@@ -1998,6 +2011,16 @@ namespace video {
   }
 
   /**
+   * @brief Bitrate the stream starts at: the client's request, capped by max_bitrate.
+   *
+   * @param config Video configuration requested by the client.
+   * @return Bits per second.
+   */
+  int stream_bitrate_bps(const config_t &config) {
+    return ((config::video.max_bitrate > 0) ? std::min(config.bitrate, config::video.max_bitrate) : config.bitrate) * 1000;
+  }
+
+  /**
    * @brief Create an AVCodec encode session.
    *
    * @param disp Display being encoded.
@@ -2265,7 +2288,7 @@ namespace video {
         }
       }
 
-      auto bitrate = ((config::video.max_bitrate > 0) ? std::min(config.bitrate, config::video.max_bitrate) : config.bitrate) * 1000;
+      auto bitrate = stream_bitrate_bps(config);
       BOOST_LOG(info) << "Streaming bitrate is " << bitrate;
       ctx->rc_max_rate = bitrate;
       ctx->bit_rate = bitrate;
@@ -2514,18 +2537,36 @@ namespace video {
       }
     }
 
+    std::optional<adaptive_bitrate_t> adaptive_bitrate;
+    if (config::video.adaptive_bitrate) {
+      adaptive_bitrate.emplace(stream_bitrate_bps(config));
+    }
+
     while (true) {
       bool requested_idr_frame = false;
 
       while (invalidate_ref_frames_events->peek()) {
         if (auto frames = invalidate_ref_frames_events->pop(0ms)) {
           session->invalidate_ref_frames(frames->first, frames->second);
+          if (adaptive_bitrate) {
+            adaptive_bitrate->on_loss(std::chrono::steady_clock::now());
+          }
         }
       }
 
       if (idr_events->peek()) {
         requested_idr_frame = true;
         idr_events->pop();
+        if (adaptive_bitrate) {
+          adaptive_bitrate->on_loss(std::chrono::steady_clock::now());
+        }
+      }
+
+      if (adaptive_bitrate) {
+        if (auto bitrate = adaptive_bitrate->on_frame(std::chrono::steady_clock::now())) {
+          BOOST_LOG(info) << "Adaptive bitrate: "sv << *bitrate / 1000 << " kbps"sv;
+          session->set_bitrate(*bitrate);
+        }
       }
 
       if (requested_idr_frame) {

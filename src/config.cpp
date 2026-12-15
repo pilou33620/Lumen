@@ -810,6 +810,7 @@ namespace config {
     true,  // show_cursor
 
     0,  // max_bitrate
+    false,  // adaptive_bitrate
     0  // minimum_fps_target (0 = framerate)
   };
 
@@ -833,6 +834,7 @@ namespace config {
     ENCRYPTION_MODE_OPPORTUNISTIC,  // lan_encryption_mode
     ENCRYPTION_MODE_MANDATORY,  // wan_encryption_mode
     1024,  // packetsize
+    0,  // pacing_mbps
   };
 
   /**
@@ -847,6 +849,8 @@ namespace config {
     platf::get_host_name(),  // sunshine_name,
     "sunshine_state.json"s,  // file_state
     {},  // external_ip
+    {},  // webui_pkey
+    {},  // webui_cert
   };
 
   /**
@@ -1763,10 +1767,13 @@ namespace config {
     }
 
     int_f(vars, "max_bitrate", video.max_bitrate);
+    bool_f(vars, "adaptive_bitrate", video.adaptive_bitrate);
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
 
     path_f(vars, "pkey", nvhttp.pkey);
     path_f(vars, "cert", nvhttp.cert);
+    path_f(vars, "webui_pkey", nvhttp.webui_pkey);
+    path_f(vars, "webui_cert", nvhttp.webui_cert);
     string_f(vars, "sunshine_name", nvhttp.sunshine_name);
     path_f(vars, "log_path", config::sunshine.log_file);
     path_f(vars, "file_state", nvhttp.file_state);
@@ -1834,6 +1841,7 @@ namespace config {
 #endif
 
     int_between_f(vars, "fec_percentage", stream.fec_percentage, {1, 255});
+    int_between_f(vars, "pacing_mbps", stream.pacing_mbps, {0, 10000});
 
     map_int_int_f(vars, "keybindings"s, input.keybindings);
 

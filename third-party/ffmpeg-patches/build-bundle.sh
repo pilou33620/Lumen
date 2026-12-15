@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Build the FFmpeg dependency bundle Lumen should link against: the published build-deps archive with
-# third-party/ffmpeg-patches/build-deps/patches/FFmpeg/FFmpeg/videotoolbox/01-frame-drain.patch
-# applied to FFmpeg itself.
+# every third-party/ffmpeg-patches/build-deps/patches/FFmpeg/FFmpeg/videotoolbox/*.patch applied to
+# FFmpeg itself, in name order (01-frame-drain, 02-runtime-bitrate, ...).
 #
 # The published archive is used as the base so that libx264.a, libx265.a, libSvtAv1Enc.a, libcbs.a and
 # their headers stay byte identical to what LizardByte publishes; only the FFmpeg libraries are rebuilt.
@@ -23,9 +23,10 @@ WORK="${WORK:-$HOME/Scripts/Lumen/deps/lumen-ffmpeg-bundle}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-patch_file="${repo_root}/third-party/ffmpeg-patches/build-deps/patches/FFmpeg/FFmpeg/videotoolbox/01-frame-drain.patch"
-[ -f "${patch_file}" ] || {
-  echo "missing patch: ${patch_file}" >&2
+patch_dir="${repo_root}/third-party/ffmpeg-patches/build-deps/patches/FFmpeg/FFmpeg/videotoolbox"
+patch_files=("${patch_dir}"/*.patch)
+[ -f "${patch_dir}/01-frame-drain.patch" ] || {
+  echo "missing patch: ${patch_dir}/01-frame-drain.patch" >&2
   exit 1
 }
 
@@ -49,11 +50,14 @@ if [ ! -d src ]; then
   tar xzf src.tar.gz -C src --strip-components=1
 fi
 
-if grep -q frame_drain src/libavcodec/videotoolboxenc.c; then
-  echo "patch already applied in ${WORK}/src"
-else
-  patch -p1 -d src -i "${patch_file}"
-fi
+# src/ is kept between runs, so a patch may already be in it: applying it in reverse succeeds then.
+for patch_file in "${patch_files[@]}"; do
+  if patch -p1 -R -s -f --dry-run -d src -i "${patch_file}" >/dev/null 2>&1; then
+    echo "already applied in ${WORK}/src: $(basename "${patch_file}")"
+  else
+    patch -p1 -d src -i "${patch_file}"
+  fi
+done
 
 # The published archive ships libx264.a and x264.h but no x264.pc: upstream built x264 into its own
 # prefix and pointed PKG_CONFIG_PATH there, so FFmpeg's pkg-config check for libx264 needs a file the
@@ -121,6 +125,10 @@ grep -q frame_drain "${WORK}/avcodec.strings" || {
   echo "frame_drain missing from the rebuilt libavcodec.a" >&2
   exit 1
 }
+grep -q "Changing the bitrate of a running session" "${WORK}/avcodec.strings" || {
+  echo "runtime bitrate change (02-runtime-bitrate.patch) missing from the rebuilt libavcodec.a" >&2
+  exit 1
+}
 for feature in LIBX264 LIBX265 LIBSVTAV1 VIDEOTOOLBOX; do
   grep -q "^#define CONFIG_${feature} 1" "${base}/include/config.h" || {
     echo "rebuilt bundle lost CONFIG_${feature}" >&2
@@ -140,10 +148,10 @@ archive:     ${ARCHIVE}
 sha256:      $(cat "${ARCHIVE}.sha256")
 base:        https://github.com/LizardByte/build-deps/releases/download/${BUILD_DEPS_TAG}/${ARCHIVE}
 ffmpeg:      ${FFMPEG_COMMIT}
-patch:       third-party/ffmpeg-patches/build-deps/patches/FFmpeg/FFmpeg/videotoolbox/01-frame-drain.patch
+patches:     $(for f in "${patch_files[@]}"; do basename "$f"; done | tr '\n' ' ')
 built:       $(sw_vers -productVersion 2>/dev/null || echo unknown) / $(uname -m) / $(/usr/bin/clang --version | head -1)
 configured:  as recorded in the published libavutil.a, CI paths replaced by the base bundle
-verify:      frame_drain present; x264/x265/SVT-AV1 encoder symbols present
+verify:      frame_drain and runtime bitrate present; x264/x265/SVT-AV1 encoder symbols present
 EOF
 
 echo

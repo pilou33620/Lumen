@@ -20,6 +20,13 @@ const config = ref(props.config)
       <div class="form-text">{{ $t('config.fec_percentage_desc') }}</div>
     </div>
 
+    <!-- Video Pacing -->
+    <div class="mb-3">
+      <label for="pacing_mbps" class="form-label">{{ $t('config.pacing_mbps') }}</label>
+      <input type="number" class="form-control" id="pacing_mbps" placeholder="0" min="0" max="10000" v-model="config.pacing_mbps" />
+      <div class="form-text">{{ $t('config.pacing_mbps_desc') }}</div>
+    </div>
+
     <!-- Quantization Parameter -->
     <div class="mb-3">
       <label for="qp" class="form-label">{{ $t('config.qp') }}</label>

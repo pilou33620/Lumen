@@ -1,0 +1,85 @@
+diff --git a/libavcodec/videotoolboxenc.c b/libavcodec/videotoolboxenc.c
+index a2544d7..e81d9c4 100644
+--- a/libavcodec/videotoolboxenc.c
++++ b/libavcodec/videotoolboxenc.c
+@@ -282,6 +282,7 @@ typedef struct VTEncContext {
+     bool flushing;
+     int has_b_frames;
+     bool warned_color_range;
++    int64_t applied_bit_rate; ///< Bitrate the session runs at; 0 when bitrate control is not in use.
+ 
+     /* can't be bool type since AVOption will access it as int */
+     int a53_cc;
+@@ -1282,6 +1283,7 @@ static int vtenc_create_encoder(AVCodecContext   *avctx,
+         }
+ 
+         CFRelease(bit_rate_num);
++        vtctx->applied_bit_rate = avctx->bit_rate;
+     }
+ 
+     if (status) {
+@@ -2472,6 +2474,56 @@ static int create_encoder_dict_h264(const AVFrame *frame,
+     return 0;
+ }
+ 
++/* Apply a bit_rate (and rc_max_rate) the caller changed on the open context, so an application can
++ * follow the network without reopening the encoder and paying for a new IDR frame. VideoToolbox
++ * accepts AverageBitRate and DataRateLimits on a running session. A refusal is logged once and
++ * stops further attempts, leaving the session at its last bitrate. */
++static void vtenc_update_bit_rate(AVCodecContext *avctx, VTEncContext *vtctx)
++{
++    SInt32 bit_rate = avctx->bit_rate;
++    CFNumberRef bit_rate_num;
++    int status;
++
++    if (!vtctx->applied_bit_rate || avctx->bit_rate <= 0 || avctx->bit_rate == vtctx->applied_bit_rate)
++        return;
++
++    bit_rate_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bit_rate);
++    if (!bit_rate_num)
++        return;
++    status = VTSessionSetProperty(vtctx->session,
++                                  vtctx->constant_bit_rate ? compat_keys.kVTCompressionPropertyKey_ConstantBitRate
++                                                           : kVTCompressionPropertyKey_AverageBitRate,
++                                  bit_rate_num);
++    CFRelease(bit_rate_num);
++    if (status) {
++        av_log(avctx, AV_LOG_WARNING, "Changing the bitrate of a running session failed: %d\n", status);
++        vtctx->applied_bit_rate = 0;
++        return;
++    }
++
++    if ((vtctx->codec_id == AV_CODEC_ID_H264 || vtctx->codec_id == AV_CODEC_ID_HEVC) && avctx->rc_max_rate > 0) {
++        int64_t bytes_per_second_value = avctx->rc_max_rate >> 3;
++        int64_t one_second_value = 1;
++        CFNumberRef bytes_per_second = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &bytes_per_second_value);
++        CFNumberRef one_second = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &one_second_value);
++        if (bytes_per_second && one_second) {
++            const void *nums[2] = { bytes_per_second, one_second };
++            CFArrayRef data_rate_limits = CFArrayCreate(kCFAllocatorDefault, nums, 2, &kCFTypeArrayCallBacks);
++            if (data_rate_limits) {
++                VTSessionSetProperty(vtctx->session, kVTCompressionPropertyKey_DataRateLimits, data_rate_limits);
++                CFRelease(data_rate_limits);
++            }
++        }
++        if (bytes_per_second)
++            CFRelease(bytes_per_second);
++        if (one_second)
++            CFRelease(one_second);
++    }
++
++    av_log(avctx, AV_LOG_VERBOSE, "Bitrate changed to %" PRId64 "\n", avctx->bit_rate);
++    vtctx->applied_bit_rate = avctx->bit_rate;
++}
++
+ static int vtenc_send_frame(AVCodecContext *avctx,
+                             VTEncContext   *vtctx,
+                             const AVFrame  *frame)
+@@ -2546,6 +2598,7 @@ static av_cold int vtenc_frame(
+     ExtraSEI sei = {0};
+ 
+     if (frame) {
++        vtenc_update_bit_rate(avctx, vtctx);
+         status = vtenc_send_frame(avctx, vtctx, frame);
+ 
+         if (status) {

@@ -2519,7 +2519,10 @@ namespace confighttp {
     const auto port_https = net::map_port(PORT_HTTPS);
     const auto address_family = net::af_from_enum_string(config::sunshine.address_family);
 
-    https_server_t server {config::nvhttp.cert, config::nvhttp.pkey};
+    // A separate pair lets the web UI use a certificate browsers trust (tailscale cert) without
+    // changing the pairing certificate, which Moonlight clients have pinned.
+    const bool own_webui_cert = !config::nvhttp.webui_cert.empty() && !config::nvhttp.webui_pkey.empty();
+    https_server_t server {own_webui_cert ? config::nvhttp.webui_cert : config::nvhttp.cert, own_webui_cert ? config::nvhttp.webui_pkey : config::nvhttp.pkey};
 
     // Helper to create page handler lambdas without repeating the signature
     auto page_handler = [](const char *file, bool require_auth = true, bool redirect_if_username = false) {

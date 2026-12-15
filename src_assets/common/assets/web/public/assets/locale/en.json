@@ -307,6 +307,8 @@
     "virtual_display_hidpi_desc": "Keep the virtual display in a Retina 2x mode so text and windows stay readable at high resolutions such as 4K. Off uses native 1x, which is lighter for the GPU.",
     "virtual_display_persist": "Keep the virtual display between streams",
     "virtual_display_persist_desc": "Leave the virtual display connected as a secondary display after a stream so the next connection starts faster. Turn it off to remove it when the stream ends, so windows and the pointer cannot end up on a display nobody sees.",
+    "adaptive_bitrate": "Adaptive bitrate",
+    "adaptive_bitrate_desc": "Lower the bitrate while Moonlight reports lost frames, for example on a weak Wi-Fi or mobile connection, then bring it back to the requested bitrate after five seconds without loss. Off keeps the bitrate set in Moonlight. Needs Lumen's FFmpeg build; the log shows each change.",
     "drop_stale_frames_macos": "Drop late frames after a slowdown",
     "drop_stale_frames_macos_desc": "When the encoder falls behind, skip frames that waited more than two frame intervals instead of sending them in a burst, which shows up as a latency spike. The last picture is always sent. The log reports how many frames were dropped.",
     "show_cursor": "Show host cursor",
@@ -393,6 +395,8 @@
     "packetsize_desc": "Limit the packet size to avoid fragmentation on a low MTU link. This helps reduce packet loss and micro-stuttering, while streaming over a layer 2 VPN to clients that cannot configure this value, e.g. Moonlight for Android/iOS. Reduce the bitrate when using low values. Values larger than 1456 require jumbo frames. Range: 0, 200-65535. A value of 0 will disable the limit.",
     "ping_timeout": "Ping Timeout",
     "ping_timeout_desc": "How long to wait in milliseconds for data from moonlight before shutting down the stream",
+    "pacing_mbps": "Video Send Rate (Mbps)",
+    "pacing_mbps_desc": "How fast each video frame leaves the host. 0 keeps the default of 800 Mbps, which suits a wired client. A Wi-Fi client can lose the end of a burst that arrives faster than the access point transmits: try 300 or 500 and compare dropped frames with the motion test. A lower rate adds the time it takes to send a frame (about 2 ms for a 80 Mbps 120 fps stream at 300 Mbps). Never goes below twice the stream bitrate.",
     "pkey": "Private Key",
     "pkey_desc": "The private key used for the web UI and Moonlight client pairing. For best compatibility, this should be an RSA-2048 private key.",
     "port": "Port",
@@ -494,7 +498,11 @@
     "wan_encryption_mode": "WAN Encryption Mode",
     "wan_encryption_mode_1": "Enabled for supported clients",
     "wan_encryption_mode_2": "Required for all clients (default)",
-    "wan_encryption_mode_desc": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients."
+    "wan_encryption_mode_desc": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
+    "webui_cert": "Web UI Certificate",
+    "webui_cert_desc": "A certificate for the web UI only, for example one made by 'tailscale cert' so Safari opens https://<mac>.<tailnet>.ts.net:47990 without a warning. Pairing keeps using the Certificate above. Set it together with the Web UI Private Key; empty uses the Certificate.",
+    "webui_pkey": "Web UI Private Key",
+    "webui_pkey_desc": "The private key of the Web UI Certificate. Empty uses the Private Key."
   },
   "index": {
     "description": "Lumax is a self-hosted game stream host for Moonlight.",
