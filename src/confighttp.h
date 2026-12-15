@@ -36,6 +36,15 @@ namespace confighttp {
   // Main server start function
   void start();
 
+  /**
+   * @brief Build the web UI server with webui_cert/webui_pkey, or the pairing certificate.
+   *
+   * The pairing certificate is used when the web UI pair is not set or cannot be loaded.
+   *
+   * @return The HTTPS server, not yet listening.
+   */
+  std::unique_ptr<https_server_t> make_https_server();
+
   void print_req(const req_https_t &request);
   void send_response(const resp_https_t &response, const nlohmann::json &output_tree);
   void send_unauthorized(const resp_https_t &response, const req_https_t &request);

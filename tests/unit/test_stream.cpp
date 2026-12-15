@@ -87,23 +87,25 @@ TEST(ControlPacketTests, AcceptsTypeAndPayload) {
 }
 
 namespace stream {
-  std::size_t pacing_packets_per_ms(int pacing_mbps, int stream_kbps, std::size_t blocksize);
+  std::size_t pacing_packets_per_ms(int pacing_mbps, int stream_kbps, int fec_percentage, std::size_t blocksize);
 }  // namespace stream
 
 TEST(PacingTests, ZeroKeepsTheDefault) {
   // 800 Mbps in 1000-byte packets: 100000 bytes per ms.
-  EXPECT_EQ(stream::pacing_packets_per_ms(0, 80000, 1000), 100u);
+  EXPECT_EQ(stream::pacing_packets_per_ms(0, 80000, 20, 1000), 100u);
 }
 
 TEST(PacingTests, ConfiguredRate) {
-  EXPECT_EQ(stream::pacing_packets_per_ms(300, 80000, 1000), 37u);
+  EXPECT_EQ(stream::pacing_packets_per_ms(300, 80000, 20, 1000), 37u);
 }
 
 TEST(PacingTests, NeverBelowTwiceTheBitrate) {
-  // 100 Mbps asked for a 150 Mbps stream: 300 Mbps instead.
-  EXPECT_EQ(stream::pacing_packets_per_ms(100, 150000, 1000), 37u);
+  // 100 Mbps asked for a 150 Mbps stream with 20% FEC: 360 Mbps instead.
+  EXPECT_EQ(stream::pacing_packets_per_ms(100, 150000, 20, 1000), 45u);
+  // A negative FEC percentage counts as none.
+  EXPECT_EQ(stream::pacing_packets_per_ms(100, 150000, -5, 1000), 37u);
 }
 
 TEST(PacingTests, AtLeastOnePacket) {
-  EXPECT_EQ(stream::pacing_packets_per_ms(1, 0, 65535), 1u);
+  EXPECT_EQ(stream::pacing_packets_per_ms(1, 0, 0, 65535), 1u);
 }

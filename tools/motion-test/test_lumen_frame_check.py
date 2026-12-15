@@ -74,6 +74,19 @@ class Analyze(unittest.TestCase):
         self.assertEqual(result["late"], 2)  # the gap left by frame 50 and the freeze
         self.assertAlmostEqual(result["recording_fps"], 240, delta=3)  # the dropped frame leaves no samples
 
+    def test_one_camera_frame_late_is_not_late(self):
+        # 240 fps camera, 120 fps stream, every tenth frame shown one camera frame late: 12.5 ms intervals,
+        # exactly the threshold, with timestamps rounded like ffprobe's.
+        samples, i = [], 0
+        for counter in range(1, 121):
+            n = 3 if counter % 10 == 0 else 1 if counter % 10 == 1 and counter > 1 else 2
+            for _ in range(n):
+                samples.append((round(i / 240, 6), counter))
+                i += 1
+        result = fc.analyze(samples, 120)
+        self.assertEqual(result["dropped"], 0)
+        self.assertEqual(result["late"], 0)
+
     def test_too_few_frames(self):
         self.assertNotIn("expected", fc.analyze([(0, 5), (1, None)], 120))
         self.assertIn("not enough readable frames", fc.report(fc.analyze([(0, 5)], 120), 120))

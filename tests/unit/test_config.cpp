@@ -14,6 +14,7 @@
 // local includes
 #include <src/config.h>
 #include <src/file_handler.h>
+#include <src/platform/common.h>
 
 using namespace std::literals;
 
@@ -303,9 +304,9 @@ TEST(MacosHdrMetadataConfig, ReadsTheConfiguredLuminances) {
 }
 
 /**
- * @brief The web UI certificate pair stays empty unless set, so the web UI keeps the pairing certificate.
+ * @brief The web UI certificate pair stays empty unless set, and a relative path is in the config folder.
  */
-TEST(WebUiCertificateConfig, EmptyUnlessSetAndKeptAsWritten) {
+TEST(WebUiCertificateConfig, EmptyUnlessSetAndRelativeToTheConfigFolder) {
   const config::nvhttp_t original_nvhttp = config::nvhttp;
   const decltype(config::modified_config_settings) original_modified_config_settings = config::modified_config_settings;
 
@@ -316,6 +317,10 @@ TEST(WebUiCertificateConfig, EmptyUnlessSetAndKeptAsWritten) {
   config::apply_config_for_test("webui_pkey = /tmp/mac.ts.net.key\nwebui_cert = /tmp/mac.ts.net.crt\n"sv);
   EXPECT_EQ(config::nvhttp.webui_pkey, "/tmp/mac.ts.net.key");
   EXPECT_EQ(config::nvhttp.webui_cert, "/tmp/mac.ts.net.crt");
+
+  config::apply_config_for_test("webui_pkey = mac.ts.net.key\nwebui_cert = mac.ts.net.crt\n"sv);
+  EXPECT_EQ(config::nvhttp.webui_pkey, (platf::appdata() / "mac.ts.net.key").string());
+  EXPECT_EQ(config::nvhttp.webui_cert, (platf::appdata() / "mac.ts.net.crt").string());
 
   config::nvhttp = original_nvhttp;
   config::modified_config_settings = original_modified_config_settings;

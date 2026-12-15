@@ -2509,6 +2509,20 @@ namespace confighttp {
     }
   }
 
+  std::unique_ptr<https_server_t> make_https_server() {
+    // A separate pair lets the web UI use a certificate browsers trust (tailscale cert) without
+    // changing the pairing certificate, which Moonlight clients have pinned.
+    if (!config::nvhttp.webui_cert.empty() && !config::nvhttp.webui_pkey.empty()) {
+      try {
+        return std::make_unique<https_server_t>(config::nvhttp.webui_cert, config::nvhttp.webui_pkey);
+      } catch (const std::exception &e) {
+        // Starting anyway keeps the web UI reachable to fix the setting.
+        BOOST_LOG(error) << "Web UI certificate unusable, using the pairing certificate instead: "sv << e.what();
+      }
+    }
+    return std::make_unique<https_server_t>(config::nvhttp.cert, config::nvhttp.pkey);
+  }
+
   /**
    * @brief Start the HTTPS configuration server.
    */
@@ -2519,10 +2533,8 @@ namespace confighttp {
     const auto port_https = net::map_port(PORT_HTTPS);
     const auto address_family = net::af_from_enum_string(config::sunshine.address_family);
 
-    // A separate pair lets the web UI use a certificate browsers trust (tailscale cert) without
-    // changing the pairing certificate, which Moonlight clients have pinned.
-    const bool own_webui_cert = !config::nvhttp.webui_cert.empty() && !config::nvhttp.webui_pkey.empty();
-    https_server_t server {own_webui_cert ? config::nvhttp.webui_cert : config::nvhttp.cert, own_webui_cert ? config::nvhttp.webui_pkey : config::nvhttp.pkey};
+    const auto server_owner = make_https_server();
+    auto &server = *server_owner;
 
     // Helper to create page handler lambdas without repeating the signature
     auto page_handler = [](const char *file, bool require_auth = true, bool redirect_if_username = false) {

@@ -495,12 +495,17 @@ namespace video {
       if (!started || now < start + startup_grace) {
         return;
       }
+      last_loss = now;
+      // One lost burst brings several reports (an RFI, then an IDR request): count it once.
+      if (now - last_counted < same_event) {
+        return;
+      }
+      last_counted = now;
       if (now - window_start > loss_window) {
         window_start = now;
         losses_in_window = 0;
       }
       ++losses_in_window;
-      last_loss = now;
     }
 
     /**
@@ -545,6 +550,7 @@ namespace video {
     static constexpr auto loss_window = std::chrono::seconds(1);
     static constexpr auto recovery_delay = std::chrono::seconds(5);
     static constexpr auto step_delay = std::chrono::seconds(2);
+    static constexpr auto same_event = std::chrono::milliseconds(100);
 
     int64_t max_bps;
     int64_t current_bps;
@@ -552,6 +558,7 @@ namespace video {
     clock::time_point start;
     clock::time_point window_start;
     clock::time_point last_loss;
+    clock::time_point last_counted;
     clock::time_point last_change;
     int losses_in_window = 0;
   };

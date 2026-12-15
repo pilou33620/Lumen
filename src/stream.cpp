@@ -933,12 +933,15 @@ namespace stream {
    * out, at the cost of the time it takes to send it.
    *
    * @param pacing_mbps Configured rate in Mbps; 0 keeps the default of 800 Mbps (80% of 1 Gbps).
-   * @param stream_kbps Bitrate of the stream; the rate never goes below twice it, so frames cannot queue up.
+   * @param stream_kbps Bitrate of the stream.
+   * @param fec_percentage FEC packets added per 100 data packets, which are paced too.
    * @param blocksize Bytes per packet.
-   * @return Packets per millisecond, at least 1.
+   * @return Packets per millisecond, at least 1. The rate never goes below twice the stream bitrate
+   *         with its FEC, so an average frame takes at most half a frame interval to send.
    */
-  std::size_t pacing_packets_per_ms(int pacing_mbps, int stream_kbps, std::size_t blocksize) {
-    auto mbps = std::max<std::int64_t>(pacing_mbps > 0 ? pacing_mbps : 800, 2LL * stream_kbps / 1000);
+  std::size_t pacing_packets_per_ms(int pacing_mbps, int stream_kbps, int fec_percentage, std::size_t blocksize) {
+    auto floor_mbps = 2LL * stream_kbps * (100 + std::max(fec_percentage, 0)) / 100 / 1000;
+    auto mbps = std::max<std::int64_t>(pacing_mbps > 0 ? pacing_mbps : 800, floor_mbps);
     return std::max<std::size_t>(1, static_cast<std::size_t>(mbps * 1'000'000 / 1000 / blocksize / 8));
   }
 
@@ -1682,7 +1685,7 @@ namespace stream {
       }
 
       try {
-        size_t ratecontrol_packets_in_1ms = pacing_packets_per_ms(config::stream.pacing_mbps, session->config.monitor.bitrate, blocksize);
+        size_t ratecontrol_packets_in_1ms = pacing_packets_per_ms(config::stream.pacing_mbps, session->config.monitor.bitrate, fecPercentage, blocksize);
 
         // Send less than 64K in a single batch.
         // On Windows, batches above 64K seem to bypass SO_SNDBUF regardless of its size,
@@ -1693,6 +1696,8 @@ namespace stream {
         // unusually small packet size.
         // Generic Segmentation Offload on Linux can't do more than 64.
         send_batch_size = std::min<size_t>(64, send_batch_size);
+        // A batch leaves at wire speed: keep it within one millisecond of the pacing rate.
+        send_batch_size = std::min(send_batch_size, ratecontrol_packets_in_1ms);
 
         // Don't ignore the last ratecontrol group of the previous frame
         auto ratecontrol_frame_start = std::max(ratecontrol_next_frame_start, std::chrono::steady_clock::now());

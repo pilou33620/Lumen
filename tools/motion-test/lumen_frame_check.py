@@ -121,6 +121,8 @@ def analyze(samples, stream_fps):
     intervals = sorted((b[0] - a[0]) * 1000 for a, b in zip(frames, frames[1:]))
     freezes = [v for v in intervals if v > FREEZE_MS]
     late_ms = 1.5 * 1000 / stream_fps
+    # Intervals come in whole recording frames: one landing exactly on the threshold is not late.
+    late_cut = late_ms + 0.5 * 1000 / result["recording_fps"] if "recording_fps" in result else late_ms
     result.update({
         "expected": expected,
         "dropped": expected - len(frames),
@@ -130,7 +132,7 @@ def analyze(samples, stream_fps):
         "p95": percentile(intervals, 95),
         "p99": percentile(intervals, 99),
         "max": intervals[-1],
-        "late": sum(1 for v in intervals if v > late_ms),
+        "late": sum(1 for v in intervals if v > late_cut),
         "late_ms": late_ms,
         "freezes": len(freezes),
         "freeze_ms": sum(freezes),

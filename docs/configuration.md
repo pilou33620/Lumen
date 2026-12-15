@@ -2340,8 +2340,10 @@ supported on the current platform.
             can transmit drops the end of it, which shows up as lost frames on the client. A lower rate
             spreads each frame out, at the cost of the time it takes to send it: an 80 Mbps 120 fps stream
             makes frames of about 83 KB, sent in 0.8 ms at 800 Mbps and in 2.2 ms at 300 Mbps.
-            The rate never goes below twice the stream bitrate, so frames cannot queue up behind each
-            other. Measure with `tools/motion-test` before keeping a lower value.
+            The rate never goes below twice the stream bitrate with its FEC packets, so an average frame
+            leaves within half a frame interval; a key frame, several times larger, can still delay the
+            next frames by a few milliseconds at a low rate. Each burst is also limited to one
+            millisecond of the rate. Measure with `tools/motion-test` before keeping a lower value.
         </td>
     </tr>
     <tr>

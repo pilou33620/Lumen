@@ -552,6 +552,25 @@ INSTANTIATE_TEST_SUITE_P(
   invalid_license_request_name
 );
 
+/**
+ * @brief An unusable web UI certificate falls back to the pairing one instead of stopping the server.
+ */
+TEST_F(ConfigHttpTest, WebUiCertificateFallsBackWhenUnusable) {
+  const config::nvhttp_t original_nvhttp = config::nvhttp;
+  config::nvhttp.cert = cert_file.string();
+  config::nvhttp.pkey = key_file.string();
+
+  config::nvhttp.webui_cert = (test_web_dir / "missing.crt").string();
+  config::nvhttp.webui_pkey = (test_web_dir / "missing.key").string();
+  EXPECT_NE(confighttp::make_https_server(), nullptr);
+
+  config::nvhttp.webui_cert = cert_file.string();
+  config::nvhttp.webui_pkey = key_file.string();
+  EXPECT_NE(confighttp::make_https_server(), nullptr);
+
+  config::nvhttp = original_nvhttp;
+}
+
 TEST_F(ConfigHttpTest, PairingMutationsRejectUnauthenticatedRestRequests) {
   SimpleWeb::CaseInsensitiveMultimap headers;
   headers.emplace("Content-Type", "application/json");

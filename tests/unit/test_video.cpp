@@ -732,6 +732,19 @@ TEST(AdaptiveBitrateTests, LowersOnRepeatedLossThenRecovers) {
   EXPECT_EQ(abr.bitrate(), abr_max);
 }
 
+TEST(AdaptiveBitrateTests, ReportsOfOneLossCountOnce) {
+  video::adaptive_bitrate_t abr {abr_max};
+  const abr_clock::time_point t0 {};
+  abr.on_frame(t0);
+  // An RFI then an IDR request a few milliseconds apart: one burst, no drop.
+  abr.on_loss(t0 + std::chrono::milliseconds(10'000));
+  abr.on_loss(t0 + std::chrono::milliseconds(10'005));
+  EXPECT_FALSE(abr.on_frame(t0 + std::chrono::milliseconds(10'010)));
+  // A second burst 300 ms later does.
+  abr.on_loss(t0 + std::chrono::milliseconds(10'300));
+  EXPECT_EQ(abr.on_frame(t0 + std::chrono::milliseconds(10'310)), abr_max * 3 / 4);
+}
+
 TEST(AdaptiveBitrateTests, NeverBelowAQuarter) {
   video::adaptive_bitrate_t abr {abr_max};
   const abr_clock::time_point t0 {};
@@ -739,7 +752,7 @@ TEST(AdaptiveBitrateTests, NeverBelowAQuarter) {
   auto t = t0 + std::chrono::seconds(10);
   for (int i = 0; i < 20; ++i) {
     abr.on_loss(t);
-    abr.on_loss(t + std::chrono::milliseconds(1));
+    abr.on_loss(t + std::chrono::milliseconds(200));
     t += std::chrono::seconds(1);
     abr.on_frame(t);
   }
