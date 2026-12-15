@@ -31,7 +31,7 @@ extern "C" {
    * @param changer_pid App credited with the last mode change, 0 for none.
    * @param changer_alive That app is still running.
    * @param front_pid The frontmost app.
-   * @param front_launched_recently The frontmost app was launched in the last minute.
+   * @param front_launched_recently The frontmost app was launched in the last five minutes.
    * @return The action to take.
    */
   static inline vd_mode_action_t vd_mode_action(bool mode_is_wanted, bool front_is_display_settings, int changer_pid, bool changer_alive, int front_pid, bool front_launched_recently) {

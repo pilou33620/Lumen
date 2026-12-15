@@ -21,6 +21,42 @@
 
 #include "vd_mode_policy.h"
 
+#include <stdarg.h>
+#include <sys/stat.h>
+#include <time.h>
+
+/**
+ * @brief Write a timestamped line to stderr, which openLogFile() points at the log file.
+ * @param fmt printf format.
+ */
+static void vdlog(const char *fmt, ...) {
+  char stamp[32];
+  const time_t now = time(NULL);
+  strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", localtime(&now));
+  fprintf(stderr, "[%s] [vd_helper] ", stamp);
+  va_list args;
+  va_start(args, fmt);
+  vfprintf(stderr, fmt, args);
+  va_end(args);
+}
+
+/**
+ * @brief Send stderr to ~/.config/sunshine/vd_helper.log: Lumax's own stderr is not kept when it runs as an app.
+ */
+static void openLogFile(void) {
+  const char *home = getenv("HOME");
+  if (!home) return;
+  char path[1024];
+  snprintf(path, sizeof(path), "%s/.config/sunshine", home);
+  mkdir(path, 0755);
+  strlcat(path, "/vd_helper.log", sizeof(path));
+  struct stat st;
+  const BOOL tooBig = stat(path, &st) == 0 && st.st_size > 1024 * 1024;
+  if (freopen(path, tooBig ? "w" : "a", stderr)) {
+    setvbuf(stderr, NULL, _IOLBF, 0);
+  }
+}
+
 // Private CGVirtualDisplay API interface declarations (macOS 14+)
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(unsigned int)width height:(unsigned int)height refreshRate:(double)refreshRate;
@@ -122,7 +158,7 @@ static void makeVirtualDisplayMain(CGDirectDisplayID virtualID, int virtualWidth
   CGDisplayConfigRef config = NULL;
   CGError err = CGBeginDisplayConfiguration(&config);
   if (err != kCGErrorSuccess || !config) {
-    fprintf(stderr, "[vd_helper] CGBeginDisplayConfiguration for main switch failed: %d\n", err);
+    vdlog("CGBeginDisplayConfiguration for main switch failed: %d\n", err);
     return;
   }
   CGConfigureDisplayOrigin(config, virtualID, 0, 0);
@@ -130,7 +166,7 @@ static void makeVirtualDisplayMain(CGDirectDisplayID virtualID, int virtualWidth
     CGConfigureDisplayOrigin(config, prevMain, displayWidthInPoints(virtualID, virtualWidth), 0);
   }
   err = CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
-  fprintf(stderr, "[vd_helper] Set virtual display %u as main (prev=%u): %d\n", virtualID, prevMain, err);
+  vdlog("Set virtual display %u as main (prev=%u): %d\n", virtualID, prevMain, err);
 }
 
 /**
@@ -149,14 +185,14 @@ static void restoreOriginalMain(CGDirectDisplayID virtualID, CGDirectDisplayID o
   CGDisplayConfigRef config = NULL;
   CGError err = CGBeginDisplayConfiguration(&config);
   if (err != kCGErrorSuccess || !config) {
-    fprintf(stderr, "[vd_helper] CGBeginDisplayConfiguration for restore failed: %d\n", err);
+    vdlog("CGBeginDisplayConfiguration for restore failed: %d\n", err);
     return;
   }
   const int32_t origWidth = (int32_t)CGDisplayBounds(originalMainID).size.width;
   CGConfigureDisplayOrigin(config, originalMainID, 0, 0);
   CGConfigureDisplayOrigin(config, virtualID, (int32_t)origWidth, 0);
   err = CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
-  fprintf(stderr, "[vd_helper] Restored original main display %u: %d\n", originalMainID, err);
+  vdlog("Restored original main display %u: %d\n", originalMainID, err);
 }
 
 /**
@@ -169,7 +205,7 @@ static void forceExtendMode(CGDirectDisplayID virtualID, int virtualWidth) {
   // Check if main display is now mirroring our virtual display
   CGDirectDisplayID mainMirrorTarget = CGDisplayMirrorsDisplay(mainDisplay);
   if (mainMirrorTarget == virtualID) {
-    fprintf(stderr, "[vd_helper] Main display is mirroring us (%u), un-mirroring main\n", virtualID);
+    vdlog("Main display is mirroring us (%u), un-mirroring main\n", virtualID);
     CGDisplayConfigRef config = NULL;
     CGBeginDisplayConfiguration(&config);
     if (config) {
@@ -180,7 +216,7 @@ static void forceExtendMode(CGDirectDisplayID virtualID, int virtualWidth) {
 
   // Check if our display is in a mirror set
   if (CGDisplayIsInMirrorSet(virtualID)) {
-    fprintf(stderr, "[vd_helper] Display %u is in mirror set, un-mirroring\n", virtualID);
+    vdlog("Display %u is in mirror set, un-mirroring\n", virtualID);
     CGDisplayConfigRef config = NULL;
     CGBeginDisplayConfiguration(&config);
     if (config) {
@@ -192,7 +228,7 @@ static void forceExtendMode(CGDirectDisplayID virtualID, int virtualWidth) {
   // Also check if virtual display is mirroring main
   CGDirectDisplayID virtualMirrorTarget = CGDisplayMirrorsDisplay(virtualID);
   if (virtualMirrorTarget != 0) {
-    fprintf(stderr, "[vd_helper] Display %u mirrors %u, un-mirroring\n", virtualID, virtualMirrorTarget);
+    vdlog("Display %u mirrors %u, un-mirroring\n", virtualID, virtualMirrorTarget);
     CGDisplayConfigRef config = NULL;
     CGBeginDisplayConfiguration(&config);
     if (config) {
@@ -348,17 +384,17 @@ static void restoreWantedMode(const char *why) {
   CGDisplayModeRelease(current);
   if (!differs) return;
   CGError err = setSessionMode(watchedID, wantedMode);
-  fprintf(stderr, "[vd_helper] %s: restored %zux%zu: %d\n", why, CGDisplayModeGetWidth(wantedMode),
+  vdlog("%s: restored %zux%zu: %d\n", why, CGDisplayModeGetWidth(wantedMode),
           CGDisplayModeGetHeight(wantedMode), err);
 }
 
 /**
- * @brief Whether the app was launched within the last minute.
+ * @brief Whether the app was launched within the last five minutes.
  * @param app The app.
  * @return true for a recent launch.
  */
 static BOOL launchedRecently(NSRunningApplication *app) {
-  return app.launchDate && app.launchDate.timeIntervalSinceNow > -60;
+  return app.launchDate && app.launchDate.timeIntervalSinceNow > -300;  // a game can load for minutes before it comes to the front
 }
 
 /**
@@ -376,8 +412,8 @@ static void evaluateMode(void) {
   const BOOL wanted = sameMode(current, wantedMode);
   const vd_mode_action_t action = vd_mode_action(wanted, settings, modeChangerPid, modeChangerPid != 0 && kill(modeChangerPid, 0) == 0,
                                                  front.processIdentifier, launchedRecently(front));
-  if (!wanted) {
-    fprintf(stderr, "[vd_helper] Mode is %zux%zu, front %s (pid=%d), credited pid=%d: action %d\n", CGDisplayModeGetWidth(current),
+  if (action != VD_MODE_KEEP) {
+    vdlog("Mode is %zux%zu, front %s (pid=%d), credited pid=%d: action %d\n", CGDisplayModeGetWidth(current),
             CGDisplayModeGetHeight(current), bundle.UTF8String ?: "?", front.processIdentifier, modeChangerPid, (int)action);
   }
   switch (action) {
@@ -410,6 +446,7 @@ static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSumm
   if (display != watchedID || !(flags & kCGDisplaySetModeFlag) || (flags & kCGDisplayBeginConfigurationFlag)) {
     return;
   }
+  vdlog("Mode switch on display %u (flags=0x%x)\n", display, flags);
   // Later, on the main loop: no reconfiguration from inside this callback, and the frontmost app settles first.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
     evaluateMode();
@@ -423,6 +460,10 @@ static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSumm
 static void watchModeChanges(CGDirectDisplayID displayID) {
   watchedID = displayID;
   wantedMode = CGDisplayCopyDisplayMode(displayID);
+  if (wantedMode) {
+    vdlog("Watching display %u, session mode %zux%zu (%zux%zu pixels)\n", displayID, CGDisplayModeGetWidth(wantedMode),
+          CGDisplayModeGetHeight(wantedMode), CGDisplayModeGetPixelWidth(wantedMode), CGDisplayModeGetPixelHeight(wantedMode));
+  }
   CGDisplayRegisterReconfigurationCallback(onDisplayReconfigured, NULL);
   [NSWorkspace.sharedWorkspace.notificationCenter
     addObserverForName:NSWorkspaceDidTerminateApplicationNotification
@@ -448,7 +489,7 @@ static void watchModeChanges(CGDirectDisplayID displayID) {
                 return;
               }
               modeChangerPid = app.processIdentifier;
-              fprintf(stderr, "[vd_helper] Mode change now attributed to %s (pid=%d), activated just after it\n",
+              vdlog("Mode change now attributed to %s (pid=%d), activated just after it\n",
                       app.bundleIdentifier.UTF8String ?: "?", app.processIdentifier);
             }];
 }
@@ -460,6 +501,9 @@ int main(int argc, const char *argv[]) {
       fflush(stdout);
       return 1;
     }
+
+    openLogFile();
+    vdlog("Starting: %s %s %s %s\n", argv[1], argv[2], argv[3], argc == 5 ? argv[4] : "");
 
     int width = atoi(argv[1]);
     int height = atoi(argv[2]);
@@ -474,7 +518,7 @@ int main(int argc, const char *argv[]) {
 
     // Runtime availability check
     if (!NSClassFromString(@"CGVirtualDisplay")) {
-      fprintf(stderr, "[vd_helper] CGVirtualDisplay API not available\n");
+      vdlog("CGVirtualDisplay API not available\n");
       fprintf(stdout, "0\n");
       fflush(stdout);
       return 1;
@@ -521,13 +565,13 @@ int main(int argc, const char *argv[]) {
     }
     [desc setDispatchQueue:dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0)];
     desc.terminationHandler = ^(id s, id d) {
-      fprintf(stderr, "[vd_helper] Virtual display terminated by system\n");
+      vdlog("Virtual display terminated by system\n");
       shouldExit = 1;  // exit, so Lumen forgets this display instead of reusing a dead one
     };
 
     NSArray<CGVirtualDisplayMode *> *modes = buildDisplayModes(width, height, (double)fps, supportsTransferFunction);
     if (!modes) {
-      fprintf(stderr, "[vd_helper] Failed to create CGVirtualDisplayMode\n");
+      vdlog("Failed to create CGVirtualDisplayMode\n");
       fprintf(stdout, "0\n");
       fflush(stdout);
       return 1;
@@ -539,7 +583,7 @@ int main(int argc, const char *argv[]) {
 
     CGVirtualDisplay *display = [[CGVirtualDisplay alloc] initWithDescriptor:desc];
     if (!display) {
-      fprintf(stderr, "[vd_helper] initWithDescriptor returned nil (trying background thread)\n");
+      vdlog("initWithDescriptor returned nil (trying background thread)\n");
 
       // Fallback: try on background thread
       __block CGVirtualDisplay *bgDisplay = nil;
@@ -556,7 +600,7 @@ int main(int argc, const char *argv[]) {
     }
 
     if (!display || display.displayID == 0) {
-      fprintf(stderr, "[vd_helper] Failed to create virtual display\n");
+      vdlog("Failed to create virtual display\n");
       fprintf(stdout, "0\n");
       fflush(stdout);
       return 1;
@@ -566,16 +610,16 @@ int main(int argc, const char *argv[]) {
     keepDesc = desc;
     uint32_t resultID = display.displayID;
 
-    fprintf(stderr, "[vd_helper] Display %u created, activating...\n", resultID);
+    vdlog("Display %u created, activating...\n", resultID);
 
     // Step 1: Activate display via SkyLight SLSConfigureDisplayEnabled and make it main (0, 0)
     {
       CGDisplayConfigRef cgConfig = NULL;
       CGError err = SLSBeginDisplayConfiguration(&cgConfig);
-      fprintf(stderr, "[vd_helper] SLSBeginDisplayConfiguration: %d\n", err);
+      vdlog("SLSBeginDisplayConfiguration: %d\n", err);
       if (err == kCGErrorSuccess && cgConfig) {
         err = SLSConfigureDisplayEnabled(cgConfig, resultID, true);
-        fprintf(stderr, "[vd_helper] SLSConfigureDisplayEnabled(%u, true): %d\n", resultID, err);
+        vdlog("SLSConfigureDisplayEnabled(%u, true): %d\n", resultID, err);
         CGDirectDisplayID prevMain = CGMainDisplayID();
         SLSConfigureDisplayOrigin(cgConfig, resultID, 0, 0);
         if (prevMain != 0 && prevMain != resultID) {
@@ -583,7 +627,7 @@ int main(int argc, const char *argv[]) {
           SLSConfigureDisplayOrigin(cgConfig, prevMain, keepHiDPI ? displayWidthInPoints(resultID, width) : width, 0);
         }
         CGError completeErr = SLSCompleteDisplayConfiguration(cgConfig, kCGConfigureForSession, 0);
-        fprintf(stderr, "[vd_helper] SLSCompleteDisplayConfiguration: %d\n", completeErr);
+        vdlog("SLSCompleteDisplayConfiguration: %d\n", completeErr);
       }
     }
 
@@ -592,7 +636,7 @@ int main(int argc, const char *argv[]) {
 
     // Step 2: Force extend mode (un-mirror) if needed
     if (CGDisplayIsInMirrorSet(resultID) || CGDisplayMirrorsDisplay(resultID) != 0) {
-      fprintf(stderr, "[vd_helper] Mirror detected, forcing extend mode\n");
+      vdlog("Mirror detected, forcing extend mode\n");
       forceExtendMode(resultID, width);
     }
 
@@ -621,9 +665,9 @@ int main(int argc, const char *argv[]) {
         }
         if (nativeMode) {
           CGError modeErr = setSessionMode(resultID, nativeMode);
-          fprintf(stderr, "[vd_helper] Switched to %dx%d at %dx scale: %d\n", wantW, wantH, keepHiDPI ? 2 : 1, modeErr);
+          vdlog("Switched to %dx%d at %dx scale: %d\n", wantW, wantH, keepHiDPI ? 2 : 1, modeErr);
         } else {
-          fprintf(stderr, "[vd_helper] %dx%d mode backed by %dx%d not found, keeping the default mode\n", wantW, wantH, width, height);
+          vdlog("%dx%d mode backed by %dx%d not found, keeping the default mode\n", wantW, wantH, width, height);
         }
         CFRelease(allModes);
       }
@@ -641,17 +685,17 @@ int main(int argc, const char *argv[]) {
     uint32_t count = 0;
     BOOL found = checkDisplayInList(resultID, &count);
     if (!found) {
-      fprintf(stderr, "[vd_helper] Display %u not found after first attempt, retrying...\n", resultID);
+      vdlog("Display %u not found after first attempt, retrying...\n", resultID);
       sleep(1);
       // Check mirror state again
-      fprintf(stderr, "[vd_helper] Mirror state (retry): inMirrorSet=%d, mirrorsDisplay=%u\n",
+      vdlog("Mirror state (retry): inMirrorSet=%d, mirrorsDisplay=%u\n",
               CGDisplayIsInMirrorSet(resultID), CGDisplayMirrorsDisplay(resultID));
       forceExtendMode(resultID, width);
       usleep(500000);
       found = checkDisplayInList(resultID, &count);
     }
 
-    fprintf(stderr, "[vd_helper] Display %u (%dx%d@%dHz) - %s in active list (%u total)\n",
+    vdlog("Display %u (%dx%d@%dHz) - %s in active list (%u total)\n",
             resultID, width, height, fps, found ? "FOUND" : "NOT found", count);
 
     // Log all active displays for debugging
@@ -660,14 +704,14 @@ int main(int argc, const char *argv[]) {
       uint32_t dCount = 0;
       CGGetActiveDisplayList(32, activeDisplays, &dCount);
       for (uint32_t i = 0; i < dCount; i++) {
-        fprintf(stderr, "[vd_helper]   active[%u] = %u (online=%d, active=%d, mirror=%u)\n",
+        vdlog("  active[%u] = %u (online=%d, active=%d, mirror=%u)\n",
                 i, activeDisplays[i],
                 CGDisplayIsOnline(activeDisplays[i]),
                 CGDisplayIsActive(activeDisplays[i]),
                 CGDisplayMirrorsDisplay(activeDisplays[i]));
       }
       // Also check our display specifically
-      fprintf(stderr, "[vd_helper]   ours[%u]: online=%d, active=%d, inMirror=%d, mirrors=%u\n",
+      vdlog("  ours[%u]: online=%d, active=%d, inMirror=%d, mirrors=%u\n",
               resultID,
               CGDisplayIsOnline(resultID),
               CGDisplayIsActive(resultID),
@@ -679,12 +723,18 @@ int main(int argc, const char *argv[]) {
     fflush(stdout);
 
     // Keep alive via CFRunLoop and handle main-display switch signals
+    CFAbsoluteTime lastCheck = CFAbsoluteTimeGetCurrent();
     while (!shouldExit) {
       CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);  // signal flags are polled, the parent waits 250ms
+      // Also without a reconfiguration callback, which this process may not always get.
+      if (CFAbsoluteTimeGetCurrent() - lastCheck >= 1.0) {
+        lastCheck = CFAbsoluteTimeGetCurrent();
+        evaluateMode();
+      }
       // Reparented to launchd: the host crashed or was killed, so release the display instead of
       // leaving it as the main display and getting a second one at the next start.
       if (getppid() == 1) {
-        fprintf(stderr, "[vd_helper] Parent process is gone, exiting\n");
+        vdlog("Parent process is gone, exiting\n");
         break;
       }
       sig_atomic_t action = pendingMainAction;
@@ -702,7 +752,7 @@ int main(int argc, const char *argv[]) {
       }
     }
 
-    fprintf(stderr, "[vd_helper] Shutting down, releasing display %u\n", resultID);
+    vdlog("Shutting down, releasing display %u\n", resultID);
     keepAlive = nil;
     keepDesc = nil;
   }
