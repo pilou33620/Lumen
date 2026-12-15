@@ -1539,6 +1539,11 @@ namespace stream {
     logging::time_delta_periodic_logger frame_fec_latency_logger(debug, "Network: each FEC block latency");
     logging::time_delta_periodic_logger frame_network_latency_logger(debug, "Network: frame's overall network latency");
 
+    // Regularity of frame delivery as the client receives it: a 120 Hz stream wants every interval near 8.3 ms.
+    const bool log_send_intervals = config::sunshine.min_log_level <= debug.default_severity();
+    stat_trackers::interval_jitter_tracker frame_send_interval_tracker;
+    std::optional<std::chrono::steady_clock::time_point> last_frame_sent;
+
     crypto::aes_t iv(12);
 
     auto timer = platf::create_high_precision_timer();
@@ -1837,6 +1842,25 @@ namespace stream {
         });
 
         session->video.lowseq = lowseq;
+
+        if (log_send_intervals) {
+          const auto now = std::chrono::steady_clock::now();
+          if (last_frame_sent && now - *last_frame_sent < 2s) {  // a longer gap is a paused or new stream, not jitter
+            const double frame_ms = 1000.0 / std::max(session->config.monitor.framerate, 1);
+            frame_send_interval_tracker.collect_and_callback_on_interval(
+              std::chrono::duration<double, std::milli>(now - *last_frame_sent).count(),
+              1.5 * frame_ms,
+              [frame_ms](const stat_trackers::interval_summary_t &summary) {
+                auto f = stat_trackers::two_digits_after_decimal();
+                BOOST_LOG(debug) << "Video: frame send interval (p50/p95/p99/max): "sv << f % summary.p50 << "ms/"sv << f % summary.p95 << "ms/"sv
+                                 << f % summary.p99 << "ms/"sv << f % summary.max << "ms, late (>"sv << f % (1.5 * frame_ms) << "ms): "sv
+                                 << summary.late << "/"sv << summary.count << " frames"sv;
+              },
+              20s
+            );
+          }
+          last_frame_sent = now;
+        }
       } catch (const std::exception &e) {
         BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
         std::this_thread::sleep_for(100ms);

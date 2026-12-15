@@ -5,6 +5,7 @@ for pat in \
   "Video: sample queue delivery" \
   "Video: skipped" \
   "Frame processing latency" \
+  "frame send interval" \
   "Audio: consumer wait" \
   "samples discarded since the last report" \
   "Audio: aggregate device granted buffer size" \

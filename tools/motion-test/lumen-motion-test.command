@@ -2,7 +2,7 @@
 # Lumen 動態內容產生器
 #
 # 雙擊執行：會在「每一顆螢幕」上蓋一個全螢幕的黑色視窗，裡面有持續移動的方塊、
-# 一道掃過的色條，以及每 1/60 秒都在變的時間/帧計數。這樣 ScreenCaptureKit 每一帧
+# 一道掃過的色條，以及每次螢幕刷新（60 Hz 或 120 Hz）都在變的時間/帧計數。這樣 ScreenCaptureKit 每一帧
 # 都會看到真實內容變化，不會走到「超時重編上一帧」的路徑，量出來的 encode rate /
 # encoder output latency / Frame processing latency 才是有效的。
 #
@@ -10,6 +10,9 @@
 #   雙擊            → 跑 75 秒
 #   終端機執行      → ./lumen-motion-test.command 120   （跑 120 秒）
 #   Ctrl-C          → 提前結束
+#
+# Every frame also carries a barcode at the bottom of the screen (frame counter + CRC-8).
+# Record the iPad while it streams, then run lumen_frame_check.py on the video: see README.md.
 set -uo pipefail
 
 DURATION="${1:-75}"
@@ -22,6 +25,39 @@ mkdir -p "$CACHE"
 
 cat > "$SRC" <<'SWIFT'
 import Cocoa
+import QuartzCore
+
+// Barcode layout, shared with lumen_frame_check.py: change both together.
+let barcodeCells = 24  // white start cell, 14 counter bits, 8 CRC bits, black end cell
+let barcodeBand = 0.06  // fraction of the screen height, at the bottom
+let counterBits = 14
+
+/// CRC-8 (polynomial 0x07, initial value 0), the same as lumen_frame_check.py.
+func crc8(_ bytes: [UInt8]) -> UInt8 {
+  var crc: UInt8 = 0
+  for byte in bytes {
+    crc ^= byte
+    for _ in 0..<8 {
+      crc = (crc & 0x80) != 0 ? (crc << 1) ^ 0x07 : crc << 1
+    }
+  }
+  return crc
+}
+
+/// Cells of the barcode for one frame, left to right; true is white.
+func barcodeBits(_ frame: Int) -> [Bool] {
+  let counter = UInt16(frame & ((1 << counterBits) - 1))
+  let crc = crc8([UInt8(counter >> 8), UInt8(counter & 0xFF)])
+  var bits = [true]
+  for i in stride(from: counterBits - 1, through: 0, by: -1) {
+    bits.append((counter >> UInt16(i)) & 1 == 1)
+  }
+  for i in stride(from: 7, through: 0, by: -1) {
+    bits.append((crc >> UInt8(i)) & 1 == 1)
+  }
+  bits.append(false)
+  return bits
+}
 
 /// A view that repaints itself continuously so the captured display always changes.
 final class MotionView: NSView {
@@ -29,6 +65,11 @@ final class MotionView: NSView {
   private var frames: Int = 0
 
   override var isFlipped: Bool { true }
+
+  /// Called once per refresh of this view's screen, so a 120 Hz virtual display gets 120 new frames a second.
+  @objc func tick(_ link: CADisplayLink) {
+    needsDisplay = true
+  }
 
   override func draw(_ dirtyRect: NSRect) {
     frames += 1
@@ -60,17 +101,26 @@ final class MotionView: NSView {
       .foregroundColor: NSColor.black,
     ]
     NSAttributedString(string: label, attributes: attrs).draw(at: NSPoint(x: 40, y: 40))
+
+    // Barcode last, so nothing covers it.
+    let bandH = (h * barcodeBand).rounded()
+    let cellW = w / CGFloat(barcodeCells)
+    for (i, white) in barcodeBits(frames).enumerated() {
+      (white ? NSColor.white : NSColor.black).setFill()
+      NSRect(x: CGFloat(i) * cellW, y: h - bandH, width: cellW + 1, height: bandH).fill()
+    }
+
     NSAttributedString(string: "Lumen latency test - do not touch", attributes: [
       .font: NSFont.systemFont(ofSize: max(16, min(30, w / 26))),
       .foregroundColor: NSColor.white,
-    ]).draw(at: NSPoint(x: 40, y: h - 90))
+    ]).draw(at: NSPoint(x: 40, y: h - bandH - 90))
   }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private var windows: [NSWindow] = []
   private var views: [MotionView] = []
-  private var timer: Timer?
+  private var links: [CADisplayLink] = []
 
   func applicationDidFinishLaunching(_ note: Notification) {
     let duration = CommandLine.arguments.count > 1
@@ -82,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                          backing: .buffered, defer: false)
       win.isOpaque = true
       win.hasShadow = false
-      win.level = .floating
+      win.level = .screenSaver  // above the menu bar and the Dock, which would cover the barcode
       win.ignoresMouseEvents = true
       win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
       win.backgroundColor = .black
@@ -92,11 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       win.orderFrontRegardless()
       windows.append(win)
       views.append(view)
-      FileHandle.standardError.write("screen frame: \(screen.frame)\n".data(using: .utf8)!)
-    }
-
-    timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
-      for view in self.views { view.needsDisplay = true }
+      let link = view.displayLink(target: view, selector: #selector(MotionView.tick(_:)))
+      link.add(to: .main, forMode: .common)
+      links.append(link)
+      FileHandle.standardError.write("screen frame: \(screen.frame) @ \(screen.maximumFramesPerSecond) Hz\n".data(using: .utf8)!)
     }
 
     DispatchQueue.main.asyncAfter(deadline: .now() + duration) {

@@ -8,8 +8,10 @@
 
 // standard includes
 #include <chrono>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 // local includes
 #include <src/stat_trackers.h>
@@ -177,4 +179,81 @@ TEST(StatTrackersMinMaxAvgTests, TracksNegativeDoubleValues) {
   EXPECT_DOUBLE_EQ(result_min, -3.5);
   EXPECT_DOUBLE_EQ(result_max, -1.5);
   EXPECT_DOUBLE_EQ(result_avg, -2.5);
+}
+
+TEST(StatTrackersPercentileTests, EmptyIsZero) {
+  EXPECT_DOUBLE_EQ(stat_trackers::percentile({}, 50), 0.0);
+}
+
+TEST(StatTrackersPercentileTests, NearestRank) {
+  const std::vector<double> sorted {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+  EXPECT_DOUBLE_EQ(stat_trackers::percentile(sorted, 0), 1.0);
+  EXPECT_DOUBLE_EQ(stat_trackers::percentile(sorted, 50), 5.0);
+  EXPECT_DOUBLE_EQ(stat_trackers::percentile(sorted, 95), 10.0);
+  EXPECT_DOUBLE_EQ(stat_trackers::percentile(sorted, 100), 10.0);
+}
+
+TEST(StatTrackersIntervalTests, SummarizeEmpty) {
+  const auto summary = stat_trackers::summarize_intervals({}, 12.5);
+  EXPECT_EQ(summary.count, 0u);
+  EXPECT_EQ(summary.late, 0u);
+  EXPECT_DOUBLE_EQ(summary.max, 0.0);
+}
+
+TEST(StatTrackersIntervalTests, SummarizeOneLongFrame) {
+  // 99 frames on time at 120 Hz and one hitch: the average hides it, p99 and max show it.
+  std::vector<double> samples(99, 8.33);
+  samples.insert(samples.begin() + 40, 25.0);
+  const auto summary = stat_trackers::summarize_intervals(samples, 12.5);
+  EXPECT_EQ(summary.count, 100u);
+  EXPECT_EQ(summary.late, 1u);
+  EXPECT_DOUBLE_EQ(summary.p50, 8.33);
+  EXPECT_DOUBLE_EQ(summary.p95, 8.33);
+  EXPECT_DOUBLE_EQ(summary.p99, 8.33);
+  EXPECT_DOUBLE_EQ(summary.max, 25.0);
+}
+
+TEST(StatTrackersIntervalTests, LateIsStrictlyAboveThreshold) {
+  const auto summary = stat_trackers::summarize_intervals({12.5, 12.6}, 12.5);
+  EXPECT_EQ(summary.late, 1u);
+}
+
+TEST(StatTrackersIntervalTests, TrackerReportsFinishedPeriod) {
+  stat_trackers::interval_jitter_tracker tracker;
+  std::optional<stat_trackers::interval_summary_t> reported;
+  const auto callback = [&reported](const stat_trackers::interval_summary_t &summary) {
+    reported = summary;
+  };
+
+  tracker.collect_and_callback_on_interval(8.0, 12.5, callback, std::chrono::seconds(0));
+  tracker.collect_and_callback_on_interval(20.0, 12.5, callback, std::chrono::seconds(60));
+  EXPECT_FALSE(reported);
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  tracker.collect_and_callback_on_interval(9.0, 12.5, callback, std::chrono::seconds(0));
+  ASSERT_TRUE(reported);
+  // The triggering sample starts the next period.
+  EXPECT_EQ(reported->count, 2u);
+  EXPECT_EQ(reported->late, 1u);
+  EXPECT_DOUBLE_EQ(reported->max, 20.0);
+
+  reported.reset();
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  tracker.collect_and_callback_on_interval(9.0, 12.5, callback, std::chrono::seconds(0));
+  ASSERT_TRUE(reported);
+  EXPECT_EQ(reported->count, 1u);
+}
+
+TEST(StatTrackersIntervalTests, ResetDropsSamples) {
+  stat_trackers::interval_jitter_tracker tracker;
+  bool called = false;
+  const auto callback = [&called](const stat_trackers::interval_summary_t &) {
+    called = true;
+  };
+
+  tracker.collect_and_callback_on_interval(8.0, 12.5, callback, std::chrono::seconds(0));
+  tracker.reset();
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  tracker.collect_and_callback_on_interval(8.0, 12.5, callback, std::chrono::seconds(0));
+  EXPECT_FALSE(called);
 }
