@@ -857,7 +857,7 @@ namespace stream {
 
       // increase the FEC percentage for this frame if the parity shard minimum is not met
       if (parity_shards < minparityshards && fecpercentage != 0) {
-        parity_shards = minparityshards;
+        parity_shards = std::min<size_t>(minparityshards, DATA_SHARDS_MAX - data_shards);
         fecpercentage = (100 * parity_shards) / data_shards;
 
         BOOST_LOG(verbose) << "Increasing FEC percentage to "sv << fecpercentage << " to meet parity shard minimum"sv << std::endl;
@@ -1179,6 +1179,11 @@ namespace stream {
     });
 
     server->map(packetTypes[IDX_LOSS_STATS], [&](session_t *session, const std::string_view &payload) {
+      if (payload.size() < 16) {
+        BOOST_LOG(warning) << "Control: Runt packet"sv;
+        return;
+      }
+
       int32_t *stats = (int32_t *) payload.data();
       auto count = stats[0];
       std::chrono::milliseconds t {stats[1]};
@@ -1201,6 +1206,11 @@ namespace stream {
     });
 
     server->map(packetTypes[IDX_INVALIDATE_REF_FRAMES], [&](session_t *session, const std::string_view &payload) {
+      if (payload.size() < 16) {
+        BOOST_LOG(warning) << "Control: Runt packet"sv;
+        return;
+      }
+
       auto frames = (std::int64_t *) payload.data();
       auto firstFrame = frames[0];
       auto lastFrame = frames[1];
@@ -1216,7 +1226,17 @@ namespace stream {
     server->map(packetTypes[IDX_INPUT_DATA], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_INPUT_DATA]"sv;
 
+      if (payload.size() < sizeof(std::int32_t)) {
+        BOOST_LOG(warning) << "Control: Runt packet"sv;
+        return;
+      }
+
       auto tagged_cipher_length = util::endian::big(*(int32_t *) payload.data());
+      if (tagged_cipher_length < 16 || (size_t) tagged_cipher_length > payload.size() - sizeof(tagged_cipher_length)) {
+        BOOST_LOG(warning) << "Control: Runt packet"sv;
+        return;
+      }
+
       std::string_view tagged_cipher {payload.data() + sizeof(tagged_cipher_length), (size_t) tagged_cipher_length};
 
       std::vector<uint8_t> plaintext;
@@ -1242,12 +1262,17 @@ namespace stream {
     server->map(packetTypes[IDX_ENCRYPTED], [server](session_t *session, const std::string_view &payload) {
       BOOST_LOG(verbose) << "type [IDX_ENCRYPTED]"sv;
 
+      if (payload.size() < sizeof(control_encrypted_t) - 2) {
+        BOOST_LOG(warning) << "Control: Runt packet"sv;
+        return;
+      }
+
       auto header = (control_encrypted_p) (payload.data() - 2);
 
       auto length = util::endian::little(header->length);
       auto seq = util::endian::little(header->seq);
 
-      if (length < (16 + 4 + 4)) {
+      if (length < (16 + 4 + 4) || length > payload.size() - sizeof(header->length)) {
         BOOST_LOG(warning) << "Control: Runt packet"sv;
         return;
       }
@@ -1383,7 +1408,8 @@ namespace stream {
         break;
       }
 
-      server->iterate(150ms);
+      // Nothing wakes this wait when rumble or HDR messages are queued, so keep it short.
+      server->iterate(10ms);
     }
 
     // Let all remaining connections know the server is shutting down
@@ -1436,7 +1462,7 @@ namespace stream {
 
     auto &io = ctx.io_context;
 
-    udp::endpoint peer;
+    udp::endpoint peers[2];  // one per socket: asio can complete both receives before either handler runs
 
     std::array<char, 2048> buf[2];
     std::function<void(const boost::system::error_code, size_t)> recv_func[2];
@@ -1469,6 +1495,7 @@ namespace stream {
 
     auto recv_func_init = [&](udp::socket &sock, int buf_elem, std::map<av_session_id_t, message_queue_t> &peer_to_session) {
       recv_func[buf_elem] = [&, buf_elem](const boost::system::error_code &ec, size_t bytes) {
+        auto &peer = peers[buf_elem];
         auto fg = util::fail_guard([&]() {
           sock.async_receive_from(asio::buffer(buf[buf_elem]), peer, 0, recv_func[buf_elem]);
         });
@@ -1511,8 +1538,8 @@ namespace stream {
     recv_func_init(video_sock, 0, peer_to_video_session);
     recv_func_init(audio_sock, 1, peer_to_audio_session);
 
-    video_sock.async_receive_from(asio::buffer(buf[0]), peer, 0, recv_func[0]);
-    audio_sock.async_receive_from(asio::buffer(buf[1]), peer, 0, recv_func[1]);
+    video_sock.async_receive_from(asio::buffer(buf[0]), peers[0], 0, recv_func[0]);
+    audio_sock.async_receive_from(asio::buffer(buf[1]), peers[1], 0, recv_func[1]);
 
     while (!broadcast_shutdown_event->peek()) {
       io.run();
@@ -2098,11 +2125,16 @@ namespace stream {
     auto current_time = start_time;
 
     while (current_time - start_time < config::stream.ping_timeout) {
+      if (session->shutdown_event->peek()) {
+        return -1;  // the session is being torn down: do not hold up join()
+      }
+
       auto delta_time = current_time - start_time;
 
-      auto msg_opt = messages->pop(config::stream.ping_timeout - delta_time);
+      auto msg_opt = messages->pop(std::min<std::chrono::nanoseconds>(config::stream.ping_timeout - delta_time, 100ms));
       if (!msg_opt) {
-        break;
+        current_time = std::chrono::steady_clock::now();
+        continue;
       }
 
       TUPLE_2D_REF(recv_peer, msg, *msg_opt);
@@ -2292,7 +2324,10 @@ namespace stream {
           display_device::revert_configuration();
         }
 
-        platf::streaming_will_stop();
+        // A client that is connecting counts on the current virtual display; if it never does, the launch timeout releases it.
+        if (!rtsp_stream::launch_pending()) {
+          platf::streaming_will_stop();
+        }
       }
 
       BOOST_LOG(debug) << "Session ended"sv;

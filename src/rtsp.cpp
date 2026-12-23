@@ -14,6 +14,7 @@ extern "C" {
 #include <array>
 #include <cctype>
 #include <format>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -528,7 +529,8 @@ namespace rtsp_stream {
      * @param req Parsed RTSP request being handled.
      */
     void handle_msg(tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-      auto func = _map_cmd_cb.find(req->message.request.command);
+      // A response has no command or target
+      auto func = req->type == TYPE_REQUEST ? _map_cmd_cb.find(req->message.request.command) : std::end(_map_cmd_cb);
       if (func != std::end(_map_cmd_cb)) {
         func->second(this, sock, session, std::move(req));
       } else {
@@ -545,11 +547,21 @@ namespace rtsp_stream {
      * @param ec Error code returned by the asynchronous operation.
      */
     void handle_accept(const boost::system::error_code &ec) {
+      if (ec == boost::asio::error::operation_aborted) {
+        return;  // stop() closed the acceptor
+      }
       if (ec) {
         BOOST_LOG(error) << "Couldn't accept incoming connections: "sv << ec.message();
 
-        // Stop server
-        clear();
+        // Retry later: a descriptor shortage must not end the server or its streams
+        accept_retry_timer.expires_after(100ms);
+        accept_retry_timer.async_wait([this](const boost::system::error_code &timer_ec) {
+          if (!timer_ec) {
+            acceptor.async_accept(next_socket->sock, [this](const auto &ec) {
+              handle_accept(ec);
+            });
+          }
+        });
         return;
       }
 
@@ -595,30 +607,60 @@ namespace rtsp_stream {
      * @param launch_session Streaming session information.
      */
     void session_raise(std::shared_ptr<launch_session_t> launch_session) {
-      // If a launch event is still pending, don't overwrite it.
-      if (launch_event.view(0s)) {
+      const std::scoped_lock lock(launch_mutex);
+
+      // If another client's launch is still pending, don't overwrite it.
+      // A retry by the same client replaces its own: it comes with a new key.
+      if (auto pending = launch_event.view(0s); pending && pending->client_cert != launch_session->client_cert) {
         return;
       }
+      const auto id = launch_session->id;
 
       // Raise the new launch session to prepare for the RTSP handshake
       launch_event.raise(std::move(launch_session));
 
       // Arm the timer to expire this launch session if the client times out
       raised_timer.expires_after(config::stream.ping_timeout);
-      raised_timer.async_wait([this](const boost::system::error_code &ec) {
-        if (!ec) {
-          auto discarded = launch_event.pop(0s);
-          if (discarded) {
-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
-#ifdef __APPLE__
-            if (session_count() == 0) {
-              // The client never connected: release the virtual display /launch created for it.
-              platf::streaming_will_stop();
-            }
-#endif
-          }
+      raised_timer.async_wait([this, id](const boost::system::error_code &ec) {
+        if (ec) {
+          return;
         }
+        {
+          const std::scoped_lock lock(launch_mutex);
+          // This handler may already be queued when a retry replaces the launch it was armed for.
+          auto pending = launch_event.view(0s);
+          if (!pending || pending->id != id) {
+            return;
+          }
+          launch_event.pop(0s);
+          BOOST_LOG(debug) << "Event timeout: "sv << pending->unique_id;
+        }
+        // The client never connected: release the virtual display /launch created for it.
+        release_unused_display();
       });
+    }
+
+    /**
+     * @brief Release the virtual display unless a session or another launch needs it.
+     */
+    void release_unused_display() {
+      if (session_count() != 0) {
+        return;  // stream::session::join() releases it
+      }
+      if (launches_preparing != 0) {
+        // That launch owns the display now, but one that began during a session does not release it if it fails.
+        release_timer.expires_after(1s);
+        release_timer.async_wait([this](const boost::system::error_code &ec) {
+          if (!ec) {
+            release_unused_display();
+          }
+        });
+        return;
+      }
+      // A launch raises its session before it leaves launches_preparing, and then has its own timeout.
+      if (!launch_event.view(0s)) {
+        platf::streaming_will_stop();
+      }
     }
 
     /**
@@ -626,6 +668,8 @@ namespace rtsp_stream {
      * @param launch_session_id The ID of the session to clear.
      */
     void session_clear(uint32_t launch_session_id) {
+      const std::scoped_lock lock(launch_mutex);
+
       // We currently only support a single pending RTSP session,
       // so the ID should always match the one for that session.
       auto launch_session = launch_event.view(0s);
@@ -634,7 +678,7 @@ namespace rtsp_stream {
           BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
         } else {
           raised_timer.cancel();
-          launch_event.pop();
+          launch_event.pop(0s);
         }
       }
     }
@@ -741,6 +785,9 @@ namespace rtsp_stream {
     boost::asio::io_context io_context;
     tcp::acceptor acceptor {io_context};
     boost::asio::steady_timer raised_timer {io_context};
+    boost::asio::steady_timer accept_retry_timer {io_context};  ///< Delays the next accept after an error.
+    boost::asio::steady_timer release_timer {io_context};  ///< Looks again at an unused display once a launch is prepared.
+    std::mutex launch_mutex;  ///< Keeps launch_event and raised_timer on the same launch.
 
     std::shared_ptr<socket_t> next_socket;
   };
@@ -756,6 +803,10 @@ namespace rtsp_stream {
 
   void launch_session_clear(uint32_t launch_session_id) {
     server.session_clear(launch_session_id);
+  }
+
+  bool launch_pending() {
+    return (bool) server.launch_event.view(0s);
   }
 
   int session_count() {
@@ -940,7 +991,12 @@ namespace rtsp_stream {
     uint32_t encryption_flags_requested = SS_ENC_CONTROL_V2;
 
     // Determine the encryption desired for this remote endpoint
-    auto encryption_mode = net::encryption_mode_for_address(sock.remote_endpoint().address());
+    boost::system::error_code peer_ec;
+    const auto peer_address = sock.remote_endpoint(peer_ec).address();
+    if (peer_ec) {
+      return;  // the client is already gone
+    }
+    auto encryption_mode = net::encryption_mode_for_address(peer_address);
     if (encryption_mode != config::ENCRYPTION_MODE_NEVER) {
       // Advertise support for video encryption if it's not disabled
       encryption_flags_supported |= SS_ENC_VIDEO;
@@ -1233,6 +1289,17 @@ namespace rtsp_stream {
       return;
     }
 
+    // Opus rejects any other frame length, and an encoder failure stops the audio of every session
+    constexpr std::array valid_packet_durations {5, 10, 20, 40, 60, 80, 100, 120};
+    if (config.packetsize < config::PACKETSIZE_MIN || config.packetsize > config::PACKETSIZE_MAX || config.minRequiredFecPackets < 0 ||
+        std::ranges::find(valid_packet_durations, config.audio.packetDuration) == std::end(valid_packet_durations)) {
+      BOOST_LOG(warning) << "Rejecting unsupported stream parameters: packetSize "sv << config.packetsize << ", minRequiredFecPackets "sv
+                         << config.minRequiredFecPackets << ", audio packetDuration "sv << config.audio.packetDuration;
+
+      respond(sock, session, &option, 400, "BAD REQUEST", req->sequenceNumber, {});
+      return;
+    }
+
     // When using stereo audio, the audio quality is (strangely) indicated by whether the Host field
     // in the RTSP message matches a local interface's IP address. Fortunately, Moonlight always sends
     // 0.0.0.0 when it wants low quality, so it is easy to check without enumerating interfaces.
@@ -1313,7 +1380,12 @@ namespace rtsp_stream {
     }
 
     // Check that any required encryption is enabled
-    auto encryption_mode = net::encryption_mode_for_address(sock.remote_endpoint().address());
+    boost::system::error_code peer_ec;
+    const auto peer_address = sock.remote_endpoint(peer_ec).address();
+    if (peer_ec) {
+      return;  // the client is already gone
+    }
+    auto encryption_mode = net::encryption_mode_for_address(peer_address);
     if (encryption_mode == config::ENCRYPTION_MODE_MANDATORY && (config.encryptionFlagsEnabled & (SS_ENC_VIDEO | SS_ENC_AUDIO)) != (SS_ENC_VIDEO | SS_ENC_AUDIO)) {
       BOOST_LOG(error) << "Rejecting client that cannot comply with mandatory encryption requirement"sv;
 
@@ -1324,7 +1396,7 @@ namespace rtsp_stream {
     auto stream_session = stream::session::alloc(config, session);
     server->insert(stream_session);
 
-    if (stream::session::start(*stream_session, sock.remote_endpoint().address().to_string())) {
+    if (stream::session::start(*stream_session, peer_address.to_string())) {
       BOOST_LOG(error) << "Failed to start a streaming session"sv;
 
       server->remove(stream_session);

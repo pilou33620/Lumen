@@ -218,3 +218,16 @@ TEST(TailscaleAddressTest, MatchesOnlyTailscaleRanges) {
   EXPECT_FALSE(net::is_tailscale_address(make_address("fd7a:115c:a1e1::1")));
   EXPECT_FALSE(net::is_tailscale_address(make_address("fe80::1")));
 }
+
+/**
+ * @brief A control port that is already in use gives an empty host instead of a crash.
+ */
+TEST_F(BindAddressTest, HostCreateReturnsEmptyWhenPortIsTaken) {
+  config::sunshine.bind_address = "";
+
+  boost::asio::io_context io_context;
+  const boost::asio::ip::udp::socket taken {io_context, {boost::asio::ip::udp::v4(), 0}};
+
+  ENetAddress address;
+  EXPECT_FALSE(net::host_create(net::af_e::IPV4, address, taken.local_endpoint().port()));
+}

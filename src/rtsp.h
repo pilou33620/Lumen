@@ -13,6 +13,7 @@
 
 namespace rtsp_stream {
   constexpr auto RTSP_SETUP_PORT = 21;  ///< GameStream base-port offset used for the RTSP setup listener.
+  inline std::atomic<int> launches_preparing {0};  ///< /launch and /resume requests that have not raised their session yet.
 
   /**
    * @brief RTSP launch session state shared with stream setup.
@@ -58,6 +59,12 @@ namespace rtsp_stream {
    * @param launch_session_id The ID of the session to clear.
    */
   void launch_session_clear(uint32_t launch_session_id);
+
+  /**
+   * @brief Check whether a launch session is still waiting for its client to connect.
+   * @return True while a launch session is pending.
+   */
+  bool launch_pending();
 
   /**
    * @brief Get the number of active sessions.

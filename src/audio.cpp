@@ -127,6 +127,11 @@ namespace audio {
       OPUS_APPLICATION_RESTRICTED_LOWDELAY,
       nullptr
     )};
+    if (!opus) {
+      // Do not stop the packet queue: every session shares it
+      BOOST_LOG(error) << "Opus rejected the requested audio layout. The stream will not have audio."sv;
+      return;
+    }
 
     opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate));
     opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0));

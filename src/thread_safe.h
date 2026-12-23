@@ -732,6 +732,7 @@ namespace safe {
       if (!_count) {
         new (_object_buf.data()) element_type;
         if (_construct(*reinterpret_cast<element_type *>(_object_buf.data())) != 0) {
+          reinterpret_cast<element_type *>(_object_buf.data())->~element_type();
           return ptr_t {nullptr};
         }
       }

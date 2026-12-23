@@ -102,3 +102,42 @@ TEST(ThreadSafeQueue, NoDiscardsBelowBound) {
   EXPECT_EQ(queue.overflow_count(), 0U);
   EXPECT_TRUE(queue.peek());
 }
+
+/**
+ * @brief Object that counts how often it is destroyed.
+ */
+struct shared_counter_t {
+  static inline int destroyed = 0;  ///< Number of destructor calls.
+
+  ~shared_counter_t() {
+    ++destroyed;
+  }
+};
+
+/**
+ * @brief A failed construction destroys the object, and the next reference starts over.
+ */
+TEST(ThreadSafeShared, DestroysObjectWhenConstructionFails) {
+  static int result = -1;
+  static int closed = 0;
+  static auto shared = safe::make_shared<shared_counter_t>(
+    [](shared_counter_t &) {
+      return result;
+    },
+    [](shared_counter_t &) {
+      ++closed;
+    }
+  );
+
+  EXPECT_FALSE(shared.ref());
+  EXPECT_EQ(shared_counter_t::destroyed, 1);
+  EXPECT_EQ(closed, 0);
+
+  result = 0;
+  {
+    const auto ref = shared.ref();
+    EXPECT_TRUE(ref);
+  }
+  EXPECT_EQ(shared_counter_t::destroyed, 2);
+  EXPECT_EQ(closed, 1);
+}
