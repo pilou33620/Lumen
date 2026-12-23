@@ -2495,7 +2495,7 @@ namespace input {
   void reset(const std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
     // Ensure input is synchronous, by using the task_pool
     dispatch_input_task([input, feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback)]() {
-      if (input->feedback_queue != feedback_queue) {
+      if (input->connected && input->feedback_queue != feedback_queue) {
         // The client reconnected before this connection timed out. alloc() released what it held,
         // and what is held now belongs to the new connection.
         return;

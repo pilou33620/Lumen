@@ -310,10 +310,15 @@ TEST_F(InputGamepadSessionTest, OldConnectionLeavesTheKeysOfTheNewOneAlone) {
   input::reset(stream_input, new_mail);
   EXPECT_EQ(releases, 2);
 
+  // The old connection outlived the new one after all: what it holds is still released at its end.
+  input::testing::send_keyboard_packet(stream_input, 0x57, 0, 0, false);
+  input::reset(stream_input, old_mail);
+  EXPECT_EQ(releases, 3);
+
   // After a normal disconnect nothing is left to release.
   const auto later_mail = std::make_shared<safe::mail_raw_t>();
   input::alloc(later_mail, "reconnecting-client");
-  EXPECT_EQ(releases, 2);
+  EXPECT_EQ(releases, 3);
 }
 
 TEST_F(InputGamepadSessionTest, RefreshesSharedVirtualInputAfterLicenseStateChanges) {

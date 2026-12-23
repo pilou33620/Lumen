@@ -185,6 +185,19 @@ TEST_F(MacosAudioFailover, GoneSourceIsRebuiltButASilentOneIsKept) {
 }
 
 /**
+ * @brief A source macOS never reported as alive is left alone instead of being rebuilt every 2 s.
+ */
+TEST_F(MacosAudioFailover, SourceNeverSeenAliveIsKept) {
+  tap_buffers = true;
+  auto mic = open();
+  ASSERT_NE(mic, nullptr);
+  std::vector<float> samples(480);
+  for (int i = 0; i < 11; ++i) {
+    ASSERT_EQ(mic->sample(samples), platf::capture_e::timeout);
+  }
+}
+
+/**
  * @brief A capture object that was never set up has no source.
  */
 TEST_F(MacosAudioFailover, SourceIsNotAliveBeforeSetup) {

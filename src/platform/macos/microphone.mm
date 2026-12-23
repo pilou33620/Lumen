@@ -65,7 +65,9 @@ namespace platf {
             // Silence alone proves nothing, so a source is only rebuilt when macOS says it is gone.
             if (++consecutive_timeouts % source_check_timeouts == 0) {
               @autoreleasepool {
-                if (![av_audio_capture isSourceAlive]) {
+                if ([av_audio_capture isSourceAlive]) {
+                  source_seen_alive = true;
+                } else if (source_seen_alive) {
                   BOOST_LOG(warning) << "Audio source is gone (audio service restarted or device unplugged), setting it up again"sv;
                   return capture_e::reinit;
                 }
@@ -146,6 +148,7 @@ namespace platf {
     static constexpr int source_check_timeouts {10};
 
     int consecutive_timeouts {};  ///< Timeouts since the last complete frame.
+    bool source_seen_alive {};  ///< Whether macOS ever reported this source as alive; one that never was is not rebuilt in a loop.
     uint64_t stale_wakeups {};  ///< Waits that consumed a semaphore token without finding samples.
     uint64_t reported_converter_failures {};  ///< Converter failure count already reported.
     std::chrono::steady_clock::time_point last_audio_report {std::chrono::steady_clock::now()};  ///< Last summary report timestamp.
@@ -295,6 +298,7 @@ namespace platf {
         }
       }
 
+      mic->source_seen_alive = [mic->av_audio_capture isSourceAlive];
       return mic;
     }
 
