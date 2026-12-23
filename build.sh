@@ -146,7 +146,7 @@ if [[ "$mode" == "dmg" ]]; then
   if [[ "$version_bump" == true ]]; then
     echo "$NEXT_LUMEN_VER" > "$LUMEN_VERSION_FILE"
   fi
-  if ! bash "$REPO_DIR/tools/macos-dmg/lumen-dmg.command" ${dmg_args[@]+"${dmg_args[@]}"}; then
+  if ! LUMEN_REPO="$REPO_DIR" bash "$REPO_DIR/tools/macos-dmg/lumen-dmg.command" ${dmg_args[@]+"${dmg_args[@]}"}; then
     if [[ "$version_bump" == true ]]; then
       if [[ "$had_version_file" == true ]]; then
         printf '%s' "$prev_ver" > "$LUMEN_VERSION_FILE"
@@ -284,6 +284,8 @@ if [[ ! -d "$LUMEN_PREFIX/bin" ]]; then
 fi
 brew services stop lumen 2>/dev/null || true
 install -m 755 "$BUILD_DIR/lumen" "$LUMEN_BIN"
+# lumen starts the vd_helper that sits beside it, so both must come from the same build.
+install -m 755 "$BUILD_DIR/vd_helper" "$LUMEN_PREFIX/bin/vd_helper"
 
 echo "==> Deploying assets..."
 ASSETS_DEST="$(brew --prefix lumen)/lumen/assets"

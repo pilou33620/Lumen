@@ -421,6 +421,9 @@ namespace {
     // A Lumen that stops reading must not block the capture queue (and lock_capture_stop) forever.
     const timeval send_timeout {5, 0};
     setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout));
+    // The default 8 KB would block and wake both processes about 1500 times per 4K frame.
+    const int send_buffer = 1 << 20;
+    setsockopt(client_fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
 
     // The daemon may only hand out the lock screen: never the unlocked desktop.
     if (!lock_capture_screen_locked()) {

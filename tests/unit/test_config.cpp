@@ -126,6 +126,52 @@ TEST_F(ConfigPersistenceTest, SelectsAllDriversOnlyForLicensedUsersWithoutAPrefe
 }
 
 /**
+ * @brief Brackets, comment marks and escaped quotes inside a quoted command do not cut the list short.
+ */
+TEST(ParseConfigTest, KeepsQuotedListContent) {
+  const auto vars = config::parse_config(
+    "global_prep_cmd = [{\"do\":\"open https://h/#/s ]\",\"undo\":\"echo \\\"[ #\"}]\n"
+    "port = 1\n"
+  );
+
+  EXPECT_EQ(vars.at("global_prep_cmd"), "[{\"do\":\"open https://h/#/s ]\",\"undo\":\"echo \\\"[ #\"}]");
+  EXPECT_EQ(vars.at("port"), "1");
+}
+
+/**
+ * @brief A quote that is not closed on its line is an ordinary character, and comments outside quotes are dropped.
+ */
+TEST(ParseConfigTest, HandlesMultilineListsAndUnbalancedQuotes) {
+  const auto vars = config::parse_config("a = [\n  x, # it's \"one\n  y\"\n]\nb = [5\"]\nport = 1\n");
+
+  EXPECT_EQ(vars.at("a"), "[\n  x, \n  y\"\n]");
+  EXPECT_EQ(vars.at("b"), "[5\"]");
+  EXPECT_EQ(vars.at("port"), "1");
+}
+
+/**
+ * @brief Inline comments and trailing blanks are not part of a value, and a key without a value is absent.
+ */
+TEST(ParseConfigTest, TrimsCommentsAndBlanksFromScalars) {
+  const auto vars = config::parse_config("fec_percentage = 20 # percent\nport = 47989 \nk = # c\nblank = \n");
+
+  EXPECT_EQ(vars.at("fec_percentage"), "20");
+  EXPECT_EQ(vars.at("port"), "47989");
+  EXPECT_FALSE(vars.contains("k"));
+  EXPECT_FALSE(vars.contains("blank"));
+}
+
+/**
+ * @brief Invalid JSON in one option is ignored instead of aborting the start.
+ */
+TEST(ParseConfigTest, IgnoresInvalidJsonOptions) {
+  const auto prep_cmds = config::sunshine.prep_cmds;
+
+  EXPECT_NO_THROW(config::apply_config_for_test("global_prep_cmd = [{\"do\":]\ndd_mode_remapping = {\"mixed\":\n"));
+  EXPECT_EQ(config::sunshine.prep_cmds.size(), prep_cmds.size());
+}
+
+/**
  * @brief The words and numbers accepted by vt_drain map to a drain cadence.
  */
 TEST(VideotoolboxDrainTest, MapsWordsAndNumbersToACadence) {

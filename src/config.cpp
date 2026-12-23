@@ -703,15 +703,20 @@ namespace config {
       std::stringstream json_stream;
       json_stream << "{\"dd_mode_remapping\":" << value << "}";
 
-      boost::property_tree::ptree json_tree;
-      boost::property_tree::read_json(json_stream, json_tree);
+      try {
+        boost::property_tree::ptree json_tree;
+        boost::property_tree::read_json(json_stream, json_tree);
 
-      video_t::dd_t::mode_remapping_t output;
-      parse_entry_list(json_tree.get_child("dd_mode_remapping.mixed"), output.mixed);
-      parse_entry_list(json_tree.get_child("dd_mode_remapping.resolution_only"), output.resolution_only);
-      parse_entry_list(json_tree.get_child("dd_mode_remapping.refresh_rate_only"), output.refresh_rate_only);
+        video_t::dd_t::mode_remapping_t output;
+        parse_entry_list(json_tree.get_child("dd_mode_remapping.mixed"), output.mixed);
+        parse_entry_list(json_tree.get_child("dd_mode_remapping.resolution_only"), output.resolution_only);
+        parse_entry_list(json_tree.get_child("dd_mode_remapping.refresh_rate_only"), output.refresh_rate_only);
 
-      return output;
+        return output;
+      } catch (const std::exception &e) {
+        BOOST_LOG(error) << "config: ignoring invalid dd_mode_remapping: "sv << e.what();
+        return {};
+      }
     }
   }  // namespace dd
 
@@ -937,7 +942,29 @@ namespace config {
   }
 
   /**
+   * @brief Find the closing quote of a string that starts at a double quote.
+   *
+   * @param quote Iterator positioned at the opening quote.
+   * @param end Iterator or pointer marking the end of the input range.
+   * @return Iterator at the closing quote, or `quote` itself when the string is not closed on its line.
+   */
+  template<class It>
+  It closing_quote(It quote, It end) {
+    bool escaped = false;
+    for (auto pos = std::next(quote); pos != end && !endline(*pos); ++pos) {
+      if (*pos == '"' && !escaped) {
+        return pos;
+      }
+      escaped = *pos == '\\' && !escaped;
+    }
+
+    return quote;
+  }
+
+  /**
    * @brief Copy a configuration text range while stripping inline comments.
+   *
+   * A `#` inside a double-quoted string is part of the value.
    *
    * @param begin Iterator or pointer marking the start of the input range.
    * @param end Iterator or pointer marking the end of the input range.
@@ -947,19 +974,22 @@ namespace config {
     std::string result;
 
     KITTY_WHILE_LOOP(auto pos = begin, pos != end, {
-      auto comment = std::find(pos, end, '#');
-      auto endl = std::find_if(comment, end, endline);
+      if (*pos == '#') {
+        pos = std::find_if(pos, end, endline);
+        continue;
+      }
 
-      result.append(pos, comment);
+      auto last = *pos == '"' ? closing_quote(pos, end) : pos;
+      result.append(pos, last + 1);
 
-      pos = endl;
+      pos = last + 1;
     })
 
     return result;
   }
 
   /**
-   * @brief Advance over a bracketed list while honoring nested brackets.
+   * @brief Advance over a bracketed list while honoring nested brackets and ignoring those in double-quoted strings.
    *
    * @param skipper Function used to skip characters while parsing.
    * @param end Iterator or pointer marking the end of the input range.
@@ -969,6 +999,9 @@ namespace config {
   It skip_list(It skipper, It end) {
     int stack = 1;
     while (skipper != end && stack) {
+      if (*skipper == '"') {
+        skipper = closing_quote(skipper, end);
+      }
       if (*skipper == '[') {
         ++stack;
       }
@@ -1006,13 +1039,16 @@ namespace config {
     auto end_name = std::find_if_not(std::make_reverse_iterator(eq), std::make_reverse_iterator(begin), space_tab).base();
     auto begin_val = std::find_if_not(eq + 1, endc, space_tab);
 
-    if (begin_val == endl) {
+    if (begin_val == endc) {
       return std::make_pair(endl, std::nullopt);
     }
 
+    // Scalar values stop before a comment or trailing blanks
+    auto end_val = endc;
+
     // Lists might contain newlines
     if (*begin_val == '[') {
-      endl = skip_list(begin_val + 1, end);
+      end_val = endl = skip_list(begin_val + 1, end);
 
       // Check if we reached the end of the file without finding a closing bracket
       // We know we have a valid closing bracket if:
@@ -1026,7 +1062,7 @@ namespace config {
 
     return std::make_pair(
       endl,
-      std::make_pair(to_string(begin, end_name), to_string(begin_val, endl))
+      std::make_pair(to_string(begin, end_name), to_string(begin_val, end_val))
     );
   }
 
@@ -1469,15 +1505,19 @@ namespace config {
     // We need to add a wrapping object to make it valid JSON, otherwise ptree cannot parse it.
     jsonStream << "{\"prep_cmd\":" << string << "}";
 
-    boost::property_tree::ptree jsonTree;
-    boost::property_tree::read_json(jsonStream, jsonTree);
+    try {
+      boost::property_tree::ptree jsonTree;
+      boost::property_tree::read_json(jsonStream, jsonTree);
 
-    for (auto &[_, prep_cmd] : jsonTree.get_child("prep_cmd"s)) {
-      auto do_cmd = prep_cmd.get_optional<std::string>("do"s);
-      auto undo_cmd = prep_cmd.get_optional<std::string>("undo"s);
-      auto elevated = prep_cmd.get_optional<bool>("elevated"s);
+      for (auto &[_, prep_cmd] : jsonTree.get_child("prep_cmd"s)) {
+        auto do_cmd = prep_cmd.get_optional<std::string>("do"s);
+        auto undo_cmd = prep_cmd.get_optional<std::string>("undo"s);
+        auto elevated = prep_cmd.get_optional<bool>("elevated"s);
 
-      input.emplace_back(do_cmd.value_or(""), undo_cmd.value_or(""), elevated.value_or(false));
+        input.emplace_back(do_cmd.value_or(""), undo_cmd.value_or(""), elevated.value_or(false));
+      }
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "config: ignoring invalid "sv << name << ": "sv << e.what();
     }
   }
 

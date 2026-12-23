@@ -238,6 +238,15 @@ namespace {
     system_tray::update_tray_stopped("Moonlight");
     verify_state(0, PROJECT_NAME, "Application arrêtée", "Application Moonlight arrêtée", 0, false);
 
+    system_tray::update_tray_playing("Steam");
+    verify_state(2, "Streaming démarré pour Steam", "Streaming démarré", "Streaming démarré pour Steam", 2, false);
+
+    system_tray::update_tray_pausing("Steam");
+    verify_state(3, "Streaming en pause pour Steam", "Streaming en pause", "Streaming en pause pour Steam", 3, false);
+
+    system_tray::update_tray_stopped("Steam");
+    verify_state(0, PROJECT_NAME, "Application arrêtée", "Application Steam arrêtée", 0, false);
+
     system_tray::update_tray_require_pin();
     verify_state(0, PROJECT_NAME, "Demande d'appairage", "Cliquez ici pour terminer l'appairage", 1, true);
   }

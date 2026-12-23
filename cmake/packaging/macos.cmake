@@ -219,6 +219,16 @@ qt6_deploy_runtime_dependencies(
           if(NOT installer_verify_rc EQUAL 0)
               message(FATAL_ERROR \"codesign --verify failed for installer .app\")
           endif()
+        else()
+          # arm64 macOS refuses to run code without any signature, and they were just removed above.
+          foreach(_bundle \"\${_app}\" \"\${_installer}\")
+              execute_process(COMMAND /usr/bin/codesign --force --deep --sign - \"\${_bundle}\"
+                  RESULT_VARIABLE adhoc_rc
+              )
+              if(NOT adhoc_rc EQUAL 0)
+                  message(FATAL_ERROR \"ad-hoc codesign failed for \${_bundle}\")
+              endif()
+          endforeach()
         endif()
     " COMPONENT Runtime)
 

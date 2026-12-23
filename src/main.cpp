@@ -411,6 +411,10 @@ int main(int argc, char *argv[]) {
 #endif
 
   task_pool.start(1);
+  // The only worker injects every input event: run it like the control thread that feeds it.
+  task_pool.push([]() {
+    platf::adjust_thread_priority(platf::thread_priority_e::critical);
+  });
 
   // Create signal handler after logging has been initialized
   auto shutdown_event = mail::man->event<bool>(mail::shutdown);

@@ -608,7 +608,7 @@ def main():
     ap.add_argument("--json", action="store_true", help="輸出 JSON")
     args = ap.parse_args()
 
-    files = args.files or sorted(glob.glob(os.path.expanduser("~/Scripts/Lumen/var/scrollop/scroll-data/*.csv")),
+    files = args.files or sorted(glob.glob(os.path.expanduser("~/Scripts/Lumen/var/scroll-data/*.csv")),
                                  key=os.path.getmtime)
     if not files:
         print("找不到 CSV。先跑 tools/scroll-prof/lumen-scroll-profile.command 記錄。")

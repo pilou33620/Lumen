@@ -134,6 +134,12 @@ namespace proc {
      */
     std::vector<ctx_t> &get_apps();
     /**
+     * @brief Take the application list of a freshly parsed process manager without touching the running app.
+     *
+     * @param parsed Process manager built from the current apps file.
+     */
+    void update_apps(proc_t &&parsed);
+    /**
      * @brief Get app image.
      *
      * @param app_id App ID.
@@ -148,8 +154,10 @@ namespace proc {
     std::string get_last_run_app_name();
     /**
      * @brief Terminate the launched application process.
+     *
+     * @param wait False to return at once when another thread is already terminating the application.
      */
-    void terminate();
+    void terminate(bool wait = true);
 
   private:
     int _app_id;

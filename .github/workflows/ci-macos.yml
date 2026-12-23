@@ -234,7 +234,9 @@ jobs:
 
       - name: Test
         id: test
-        timeout-minutes: 20  # the full suite takes a few minutes; a hang must not hold the DMG upload for hours
+        # The four AudioTest.TestEncode cases each wait 3 to 6.5 minutes for an audio permission nobody answers on the
+        # hosted runners, so the suite takes about 20 minutes; a hang must not hold the DMG upload for hours.
+        timeout-minutes: 35
         working-directory: build/tests
         run: ./test_sunshine --gtest_color=yes --gtest_output=xml:test_results.xml
 

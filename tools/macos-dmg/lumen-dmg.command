@@ -16,7 +16,7 @@
 # 打包成「未簽名」或「Developer ID 簽名 + 公證」兩種 DMG。
 set -uo pipefail
 
-REPO="$HOME/Scripts/Lumen"
+REPO="${LUMEN_REPO:-$HOME/Scripts/Lumen}"
 BUILD_DIR="$REPO/cmake-build-macos-app"
 DMG="$BUILD_DIR/cpack_artifacts/Lumax.dmg"
 IDENTITY="${APPLE_CODESIGN_IDENTITY:-}"

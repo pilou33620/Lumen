@@ -7,6 +7,10 @@
 #include "../tests_common.h"
 #include "../tests_log_checker.h"
 
+// standard includes
+#include <filesystem>
+#include <string>
+
 // local includes
 #include <src/entry_handler.h>
 
@@ -59,6 +63,33 @@ TEST_F(LaunchUiUrlTest, EscapesConfiguredIPv6Address) {
   config::sunshine.bind_address = "2001:db8::1";
 
   EXPECT_EQ(get_launch_ui_url("/config"), "https://[2001:db8::1]:47990/config");
+}
+
+/**
+ * @brief Test that asking for help on `--creds` leaves the credentials file alone, and that a failed write is reported.
+ */
+TEST(EntryHandlerTests, CredsHelpAndWriteErrors) {
+  const auto original_file = config::sunshine.credentials_file;
+  const auto dir = std::filesystem::temp_directory_path() / "sunshine_creds_test";  // NOSONAR(cpp:S5443): safe for tests
+  std::filesystem::remove_all(dir);
+  config::sunshine.credentials_file = (dir / "creds.json").string();
+
+  std::string help {"help"};
+  std::string value {"foo"};
+  char *help_args[] {help.data(), value.data()};
+  EXPECT_EQ(args::creds("test", 2, help_args), 0);
+  EXPECT_EQ(args::creds("test", 0, nullptr), 0);
+  EXPECT_FALSE(std::filesystem::exists(dir));
+
+  char *user_args[] {value.data(), value.data()};
+  EXPECT_NE(args::creds("test", 2, user_args), 0);  // the directory does not exist yet
+
+  std::filesystem::create_directories(dir);
+  EXPECT_EQ(args::creds("test", 2, user_args), 0);
+  EXPECT_TRUE(std::filesystem::exists(config::sunshine.credentials_file));
+
+  std::filesystem::remove_all(dir);
+  config::sunshine.credentials_file = original_file;
 }
 
 TEST(EntryHandlerTests, LogPublisherDataTest) {

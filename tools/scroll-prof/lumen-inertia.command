@@ -22,7 +22,7 @@ echo "────────────────────────�
 
 "$DIR/lumen-scroll-profile.command" lumen "$DUR" --free || true
 
-NEW=$(ls -t "$DIR/scroll-data"/lumen_*.csv 2>/dev/null | head -1)
+NEW=$(ls -t "$HOME/Scripts/Lumen/var/scroll-data"/lumen_*.csv 2>/dev/null | head -1)
 if [ -z "$NEW" ]; then
   echo "沒有找到 CSV，無法分析。"
   exit 1

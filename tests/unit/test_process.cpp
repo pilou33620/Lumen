@@ -8,11 +8,51 @@
 // standard includes
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 // local includes
 #include <src/process.h>
 
 namespace fs = std::filesystem;
+using namespace std::literals;
+
+#ifndef _WIN32
+/**
+ * @brief Refreshing the application list keeps the running app, whose undo command runs once with its own environment.
+ */
+TEST(ProcessRefreshTest, KeepsRunningAppAndUndoesItOnce) {
+  const auto undo_log = fs::temp_directory_path() / "sunshine_process_undo_test";  // NOSONAR(cpp:S5443): safe for tests
+  fs::remove(undo_log);
+
+  proc::ctx_t app {};
+  app.name = "Desk";
+  app.id = "7";
+  app.prep_cmds.emplace_back("", "/bin/sh -c \"echo $SUNSHINE_APP_NAME >> '" + undo_log.string() + "'; sleep 1\"", false);
+
+  proc::proc_t manager {boost::this_process::environment(), {app}};
+  ASSERT_EQ(manager.execute(7, std::make_shared<rtsp_stream::launch_session_t>()), 0);
+
+  manager.update_apps(proc::proc_t {boost::this_process::environment(), {}});
+  EXPECT_TRUE(manager.get_apps().empty());
+  EXPECT_EQ(manager.running(), 7);
+
+  std::jthread closer {[&manager]() {
+    manager.terminate();
+  }};
+  for (int i = 0; i < 500 && !fs::exists(undo_log); ++i) {
+    std::this_thread::sleep_for(10ms);
+  }
+  manager.terminate(false);  // returns at once: the other thread is running the undo command
+  manager.terminate();  // waits for the other thread, then finds nothing left to undo
+  closer.join();
+
+  std::ifstream log {undo_log};
+  const std::string lines {std::istreambuf_iterator<char> {log}, {}};
+  EXPECT_EQ(lines, "Desk\n");
+  EXPECT_EQ(manager.running(), 0);
+  fs::remove(undo_log);
+}
+#endif
 
 class ProcessPNGTest: public BaseTest {
 protected:

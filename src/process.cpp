@@ -6,6 +6,7 @@
 
 // standard includes
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -313,13 +314,22 @@ namespace proc {
     // Perform cleanup actions now if needed
     if (_process) {
       BOOST_LOG(info) << "App exited with code ["sv << _process.native_exit_code() << ']';
-      terminate();
+      terminate(false);
     }
 
     return 0;
   }
 
-  void proc_t::terminate() {
+  void proc_t::terminate(bool wait) {
+    // The control, HTTP and web UI threads can all notice the end of the same app: its undo commands must run once.
+    static std::mutex terminate_mutex;
+    std::unique_lock lock {terminate_mutex, std::defer_lock};
+    if (wait) {
+      lock.lock();
+    } else if (!lock.try_lock()) {
+      return;
+    }
+
     input::terminate_gamepads();
     std::error_code ec;
     placebo = false;
@@ -344,7 +354,7 @@ namespace proc {
         BOOST_LOG(warning) << "System: "sv << ec.message();
       }
 
-      child.wait();
+      child.wait(ec);
       auto ret = child.exit_code();
 
       if (ret != 0) {
@@ -375,6 +385,13 @@ namespace proc {
 
   std::vector<ctx_t> &proc_t::get_apps() {
     return _apps;
+  }
+
+  void proc_t::update_apps(proc_t &&parsed) {
+    _apps = std::move(parsed._apps);
+    if (_app_id <= 0) {  // the undo commands of a running app still need its environment
+      _env = std::move(parsed._env);
+    }
   }
 
   // Gets application image from application list.
@@ -802,7 +819,7 @@ namespace proc {
     auto proc_opt = proc::parse(file_name);
 
     if (proc_opt) {
-      proc = std::move(*proc_opt);
+      proc.update_apps(std::move(*proc_opt));
     }
   }
 }  // namespace proc
