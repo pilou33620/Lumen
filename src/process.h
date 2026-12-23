@@ -163,6 +163,7 @@ namespace proc {
     int _app_id;
 
     boost::process::v1::environment _env;
+    std::optional<boost::process::v1::environment> _next_env;  ///< Environment read while an app was running, used from the next launch.
     std::vector<ctx_t> _apps;
     ctx_t _app;
     std::chrono::steady_clock::time_point _app_launch_time;

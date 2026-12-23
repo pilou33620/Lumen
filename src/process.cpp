@@ -153,6 +153,10 @@ namespace proc {
   int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
     // Ensure starting from a clean slate
     terminate();
+    if (_next_env) {
+      _env = std::move(*_next_env);
+      _next_env.reset();
+    }
 
     auto iter = std::find_if(_apps.begin(), _apps.end(), [&app_id](const auto app) {
       return app.id == std::to_string(app_id);
@@ -389,9 +393,7 @@ namespace proc {
 
   void proc_t::update_apps(proc_t &&parsed) {
     _apps = std::move(parsed._apps);
-    if (_app_id <= 0) {  // the undo commands of a running app still need its environment
-      _env = std::move(parsed._env);
-    }
+    _next_env = std::move(parsed._env);  // the undo commands of a running app still need its own environment
   }
 
   // Gets application image from application list.

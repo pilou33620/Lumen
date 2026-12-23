@@ -32,8 +32,8 @@ TEST(ProcessRefreshTest, KeepsRunningAppAndUndoesItOnce) {
   proc::proc_t manager {boost::this_process::environment(), {app}};
   ASSERT_EQ(manager.execute(7, std::make_shared<rtsp_stream::launch_session_t>()), 0);
 
-  manager.update_apps(proc::proc_t {boost::this_process::environment(), {}});
-  EXPECT_TRUE(manager.get_apps().empty());
+  manager.update_apps(proc::proc_t {boost::this_process::environment(), {app}});
+  EXPECT_EQ(manager.get_apps().size(), 1);
   EXPECT_EQ(manager.running(), 7);
 
   std::jthread closer {[&manager]() {
@@ -50,6 +50,17 @@ TEST(ProcessRefreshTest, KeepsRunningAppAndUndoesItOnce) {
   const std::string lines {std::istreambuf_iterator<char> {log}, {}};
   EXPECT_EQ(lines, "Desk\n");
   EXPECT_EQ(manager.running(), 0);
+
+  // An environment read while an app was running applies from the next launch.
+  ASSERT_EQ(manager.execute(7, std::make_shared<rtsp_stream::launch_session_t>()), 0);
+  boost::process::v1::environment edited = boost::this_process::environment();
+  edited["LUMEN_TEST_ENV"] = "edited";
+  app.prep_cmds.assign(1, {"/bin/sh -c \"echo $LUMEN_TEST_ENV > '" + undo_log.string() + "'\"", "", false});
+  manager.update_apps(proc::proc_t {std::move(edited), {app}});
+  ASSERT_EQ(manager.execute(7, std::make_shared<rtsp_stream::launch_session_t>()), 0);
+  std::ifstream next_log {undo_log};
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char> {next_log}, {}), "edited\n");
+  manager.terminate();
   fs::remove(undo_log);
 }
 #endif
