@@ -22,6 +22,11 @@
 #include "src/globals.h"
 #include "src/platform/virtualhid_input.h"
 
+#ifdef __APPLE__
+  #include "src/platform/macos/misc.h"
+  #include "src/utility.h"
+#endif
+
 using namespace std::chrono_literals;
 using namespace std::literals;
 
@@ -865,6 +870,42 @@ TEST_F(VirtualHidDeviceTest, TranslatesPenButtonsToolsAndTransitions) {
   platf::virtualhid::pen_update(*client(), viewport, pen);
 }
 
+#ifdef __APPLE__
+TEST(VirtualHidMouseViewportTest, TargetsTheStreamedDisplayUnlessItIsTheMainOne) {
+  const auto main = CGRectMake(0, 0, 1920, 1080);
+  const auto beside = platf::virtualhid::streamed_display_viewport(CGRectMake(-2560, 200, 2560, 1440), main);
+  EXPECT_EQ(beside.offset_x, -2560);
+  EXPECT_EQ(beside.offset_y, 200);
+  EXPECT_EQ(beside.width, 2560);
+  EXPECT_EQ(beside.height, 1440);
+
+  EXPECT_EQ(platf::virtualhid::streamed_display_viewport(main, main).width, 0);
+  EXPECT_EQ(platf::virtualhid::streamed_display_viewport(CGRectZero, main).width, 0);
+}
+
+TEST_F(VirtualHidDeviceTest, MouseFollowsTheStreamedDisplay) {
+  const auto restore = util::fail_guard([display = platf::streamed_display.load()] {
+    platf::streamed_display = display;
+  });
+
+  // The main display needs no viewport, so the mouse is left alone.
+  platf::streamed_display = CGMainDisplayID();
+  const auto mouse_id = context()->mouse->device_id();
+  context()->follow_streamed_display();
+  EXPECT_EQ(context()->mouse->device_id(), mouse_id);
+
+  // A viewport left over from a display that is gone is dropped with a new mouse.
+  context()->mouse_viewport.width = 640;
+  context()->mouse_viewport.height = 480;
+  context()->refresh_mouse();
+  ASSERT_NE(context()->mouse, nullptr);
+  platf::streamed_display = kCGNullDirectDisplay;
+  context()->follow_streamed_display();
+  ASSERT_NE(context()->mouse, nullptr);
+  EXPECT_EQ(context()->mouse_viewport.width, 0);
+}
+#endif
+
 TEST_F(VirtualHidDeviceTest, PlatformWrappersForwardToVirtualHidContext) {
   // Exercise the regular backend without posting native scroll events to the desktop.
   const auto smooth_scrolling = config::input.macos_smooth_scrolling;
@@ -890,6 +931,12 @@ TEST_F(VirtualHidDeviceTest, PlatformWrappersForwardToVirtualHidContext) {
   EXPECT_EQ(platform_context.mouse->last_submitted_event().kind, lvh::MouseEventKind::vertical_scroll);
   platf::hscroll(platform_input, -120);
   EXPECT_EQ(platform_context.mouse->last_submitted_event().kind, lvh::MouseEventKind::horizontal_scroll);
+#ifdef __APPLE__
+  // CoreGraphics counts a scroll to the left as positive.
+  EXPECT_EQ(platform_context.mouse->last_submitted_event().high_resolution_scroll, 120);
+#else
+  EXPECT_EQ(platform_context.mouse->last_submitted_event().high_resolution_scroll, -120);
+#endif
   platf::keyboard_update(platform_input, 0x41, false, 0);
   EXPECT_EQ(platform_context.keyboard->last_submitted_event().key_code, 0x41);
   const std::string text = "wrapper";

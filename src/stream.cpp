@@ -2302,7 +2302,7 @@ namespace stream {
       session.controlEnd.view();
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(info) << "Resetting Input..."sv;
-      input::reset(session.input);
+      input::reset(session.input, session.mail);
       // The session has terminated: tearing down the virtual display below (up to a few seconds)
       // must not count toward the hang timeout and relaunch the host mid-reconnect.
       task_pool.cancel(force_kill);

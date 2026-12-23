@@ -301,6 +301,7 @@ namespace input {
 
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event;  ///< Touch port event.
     platf::feedback_queue_t feedback_queue;  ///< Queue used to deliver controller feedback to the platform backend.
+    bool connected {true};  ///< Whether the connection bound to this input has not been reset yet; input task thread only.
 
     std::list<std::vector<uint8_t>> input_queue;  ///< Validated input packets waiting for processing.
     std::mutex input_queue_lock;  ///< Input queue lock.
@@ -2491,16 +2492,20 @@ namespace input {
     reset_gamepads(input);
   }
 
-  /**
-   * @brief Reset the object to its initial empty state.
-   */
-  void reset(std::shared_ptr<input_t> &input) {
-    task_pool.cancel(key_press_repeat_id);
-    // The delayed left release is left to run: mouse_press already reads released, so
-    // reset_mouse_buttons() would not release the button and it would stay held on the host.
-
+  void reset(const std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
     // Ensure input is synchronous, by using the task_pool
-    task_pool.push(reset_input_state, input);
+    dispatch_input_task([input, feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback)]() {
+      if (input->feedback_queue != feedback_queue) {
+        // The client reconnected before this connection timed out. alloc() released what it held,
+        // and what is held now belongs to the new connection.
+        return;
+      }
+      task_pool.cancel(key_press_repeat_id);
+      // The delayed left release is left to run: mouse_press already reads released, so
+      // reset_mouse_buttons() would not release the button and it would stay held on the host.
+      reset_input_state(input);
+      input->connected = false;
+    });
   }
 
   void terminate_gamepads() {
@@ -2614,7 +2619,14 @@ namespace input {
 
     if (resumed) {
       dispatch_input_task([input, mail = std::move(mail)]() {
+        if (input->connected) {
+          // The previous connection has not ended yet: release what it holds now, because its own
+          // reset() will leave this input alone.
+          task_pool.cancel(key_press_repeat_id);
+          reset_input_state(input);
+        }
         rebind_input(input, mail);
+        input->connected = true;
       });
     }
 

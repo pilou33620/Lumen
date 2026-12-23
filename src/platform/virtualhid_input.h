@@ -18,6 +18,10 @@
 // local includes
 #include "src/platform/common.h"
 
+#ifdef __APPLE__
+struct CGRect;
+#endif
+
 namespace platf::macos {
   class gamepad_device_t;
 }
@@ -51,6 +55,15 @@ namespace platf::virtualhid {
     void refresh_mouse();
 
 #ifdef __APPLE__
+    /**
+     * @brief Aim the shared mouse at the display being streamed, recreating it when the target moved.
+     *
+     * Called before every mouse event on the input task thread, so a display switch, a mode change or
+     * a new main display is followed without any notification.
+     */
+    void follow_streamed_display();
+
+    lvh::PointerViewport mouse_viewport;  ///< Area the mouse is confined to; empty for the main display.
     std::vector<std::shared_ptr<macos::gamepad_device_t>> macos_gamepads {static_cast<std::size_t>(MAX_GAMEPADS)};  ///< Native macOS controllers and keyboard/mouse fallback devices.
 #endif
     std::unique_ptr<lvh::Runtime> runtime;  ///< libvirtualhid runtime.
@@ -58,6 +71,17 @@ namespace platf::virtualhid {
     std::unique_ptr<lvh::Mouse> mouse;  ///< Shared virtual mouse.
     std::vector<std::shared_ptr<struct gamepad_context_t>> gamepads {static_cast<std::size_t>(MAX_GAMEPADS)};  ///< Virtual gamepad slots.
   };
+
+#ifdef __APPLE__
+  /**
+   * @brief Resolve the mouse viewport for the display being streamed.
+   *
+   * @param streamed Bounds of the streamed display, empty when it is gone.
+   * @param main Bounds of the main display.
+   * @return Bounds of the streamed display, or an empty viewport when the main display is the target.
+   */
+  lvh::PointerViewport streamed_display_viewport(const CGRect &streamed, const CGRect &main);
+#endif
 
   /**
    * @brief Per-client virtual touch and pen state.

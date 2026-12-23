@@ -24,6 +24,7 @@
 #include "virtualhid_input.h"
 
 #ifdef __APPLE__
+#include "src/platform/macos/misc.h"
 #include "src/platform/macos/smooth_scroll.h"
 #endif
 
@@ -485,6 +486,11 @@ namespace platf::virtualhid {
     lvh::CreateMouseOptions options;
     options.profile = lvh::profiles::mouse();
     options.stable_id = "sunshine-mouse";
+#ifdef __APPLE__
+    // libvirtualhid wants the desktop and the viewport together; only the viewport matters on macOS.
+    options.desktop = mouse_viewport;
+    options.viewport = mouse_viewport;
+#endif
     auto created = runtime->create_mouse(options);
     if (created) {
       mouse = std::move(created.mouse);
@@ -492,6 +498,34 @@ namespace platf::virtualhid {
       log_failure("create libvirtualhid mouse"sv, created.status);
     }
   }
+
+#ifdef __APPLE__
+  lvh::PointerViewport streamed_display_viewport(const CGRect &streamed, const CGRect &main) {
+    if (streamed.size.width < 1 || streamed.size.height < 1 || CGRectEqualToRect(streamed, main)) {
+      return {};
+    }
+
+    lvh::PointerViewport viewport;
+    viewport.offset_x = static_cast<std::int32_t>(streamed.origin.x);
+    viewport.offset_y = static_cast<std::int32_t>(streamed.origin.y);
+    viewport.width = static_cast<std::int32_t>(streamed.size.width);
+    viewport.height = static_cast<std::int32_t>(streamed.size.height);
+    return viewport;
+  }
+
+  void input_context_t::follow_streamed_display() {
+    const auto display = platf::streamed_display.load(std::memory_order_relaxed);
+    const auto viewport = display == kCGNullDirectDisplay ? lvh::PointerViewport {} : streamed_display_viewport(CGDisplayBounds(display), CGDisplayBounds(CGMainDisplayID()));
+    if (viewport.offset_x == mouse_viewport.offset_x && viewport.offset_y == mouse_viewport.offset_y &&
+        viewport.width == mouse_viewport.width && viewport.height == mouse_viewport.height) {
+      return;
+    }
+
+    BOOST_LOG(info) << "Mouse now targets "sv << (viewport.width ? "the streamed display"sv : "the main display"sv);
+    mouse_viewport = viewport;
+    refresh_mouse();
+  }
+#endif
 
   client_context_t::client_context_t(input_context_t &input):
       global {&input} {
@@ -1064,14 +1098,23 @@ namespace platf {
 #endif
 
   void move_mouse(input_t &input, int deltaX, int deltaY) {
+#ifdef __APPLE__
+    virtualhid::get_input_context(input).follow_streamed_display();
+#endif
     virtualhid::move_mouse(virtualhid::get_input_context(input), deltaX, deltaY);
   }
 
   void abs_mouse(input_t &input, const touch_port_t &touch_port, float x, float y) {
+#ifdef __APPLE__
+    virtualhid::get_input_context(input).follow_streamed_display();
+#endif
     virtualhid::abs_mouse(virtualhid::get_input_context(input), touch_port, x, y);
   }
 
   void button_mouse(input_t &input, int button, bool release) {
+#ifdef __APPLE__
+    virtualhid::get_input_context(input).follow_streamed_display();
+#endif
     virtualhid::button_mouse(virtualhid::get_input_context(input), button, release);
   }
 
@@ -1087,6 +1130,8 @@ namespace platf {
 
   void hscroll(input_t &input, int high_res_distance) {
 #ifdef __APPLE__
+    // Moonlight counts a scroll to the right as positive, CoreGraphics one to the left.
+    high_res_distance = -high_res_distance;
     if (config::input.macos_smooth_scrolling) {
       macos::hscroll(high_res_distance);
       return;

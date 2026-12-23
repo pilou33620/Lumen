@@ -283,6 +283,39 @@ TEST_F(InputGamepadSessionTest, ReusesGamepadsAcrossPauseAndDestroysThemOnTermin
   EXPECT_NE(replacement, resumed);
 }
 
+TEST_F(InputGamepadSessionTest, OldConnectionLeavesTheKeysOfTheNewOneAlone) {
+  input::testing::reset_keyboard_state();
+  int releases = 0;
+  input::testing::set_keyboard_sink([&releases](const auto &event) {
+    releases += event.release;
+  });
+  auto restore_sink = util::fail_guard([] {
+    input::testing::set_keyboard_sink({});
+  });
+
+  auto old_mail = std::make_shared<safe::mail_raw_t>();
+  auto stream_input = input::alloc(old_mail, "reconnecting-client");
+  ASSERT_NE(stream_input, nullptr);
+  input::testing::send_keyboard_packet(stream_input, 0x57, 0, 0, false);
+
+  // The client is back before the dropped connection timed out: the key it held is released now.
+  auto new_mail = std::make_shared<safe::mail_raw_t>();
+  ASSERT_EQ(input::alloc(new_mail, "reconnecting-client"), stream_input);
+  EXPECT_EQ(releases, 1);
+
+  input::testing::send_keyboard_packet(stream_input, 0x57, 0, 0, false);
+  input::reset(stream_input, old_mail);
+  EXPECT_EQ(releases, 1);
+
+  input::reset(stream_input, new_mail);
+  EXPECT_EQ(releases, 2);
+
+  // After a normal disconnect nothing is left to release.
+  const auto later_mail = std::make_shared<safe::mail_raw_t>();
+  input::alloc(later_mail, "reconnecting-client");
+  EXPECT_EQ(releases, 2);
+}
+
 TEST_F(InputGamepadSessionTest, RefreshesSharedVirtualInputAfterLicenseStateChanges) {
   ASSERT_NE(context().keyboard, nullptr);
   ASSERT_NE(context().mouse, nullptr);

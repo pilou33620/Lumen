@@ -5,12 +5,18 @@
 #pragma once
 
 // standard includes
+#include <atomic>
 #include <vector>
 
 // platform includes
 #include <CoreGraphics/CoreGraphics.h>
 
 namespace platf {
+  /**
+   * @brief Display captured by the last stream that started, or kCGNullDirectDisplay before the first one.
+   */
+  inline std::atomic<CGDirectDisplayID> streamed_display {kCGNullDirectDisplay};
+
   /**
    * @brief Whether this system can register the application as a login item.
    *

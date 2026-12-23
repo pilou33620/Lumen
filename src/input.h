@@ -29,9 +29,13 @@ namespace input {
   /**
    * @brief Reset stream input state after a client disconnect or shutdown.
    *
+   * Does nothing when the client has already reconnected, so the end of a dropped connection cannot
+   * release the keys, buttons and controllers held through the new one.
+   *
    * @param input Shared stream input state to reset.
+   * @param mail Mailbox of the connection that ended, the one given to alloc().
    */
-  void reset(std::shared_ptr<input_t> &input);
+  void reset(const std::shared_ptr<input_t> &input, const safe::mail_t &mail);
 
   /**
    * @brief Destroy every retained virtual gamepad session.
