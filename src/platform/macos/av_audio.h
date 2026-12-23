@@ -172,6 +172,15 @@ typedef struct {
  */
 - (int)setupSystemTap:(UInt32)sampleRate frameSize:(UInt32)frameSize channels:(UInt8)channels;
 
+/**
+ * @brief Check whether the capture source still exists.
+ *
+ * A restart of coreaudiod destroys the tap's aggregate device, and an input device can be unplugged.
+ * Neither ever delivers samples again, unlike a source that is only silent for a while.
+ * @return NO when the source is gone and has to be set up again
+ */
+- (BOOL)isSourceAlive;
+
 // Buffer management methods for testing and internal use
 /**
  * @brief Initializes the circular audio buffer for the specified number of channels.

@@ -61,6 +61,16 @@ namespace platf {
             // Silence is returned to the pipeline, which still submits the frame, so the client
             // keeps receiving audio at the expected rate instead of a gap
             std::fill(sample_in.begin(), sample_in.end(), 0.0f);
+
+            // Silence alone proves nothing, so a source is only rebuilt when macOS says it is gone.
+            if (++consecutive_timeouts % source_check_timeouts == 0) {
+              @autoreleasepool {
+                if (![av_audio_capture isSourceAlive]) {
+                  BOOST_LOG(warning) << "Audio source is gone (audio service restarted or device unplugged), setting it up again"sv;
+                  return capture_e::reinit;
+                }
+              }
+            }
             return capture_e::timeout;
           }
 
@@ -76,6 +86,7 @@ namespace platf {
         remaining -= toCopy;
       }
 
+      consecutive_timeouts = 0;
       return capture_e::ok;
     }
 
@@ -129,6 +140,12 @@ namespace platf {
      */
     static constexpr std::chrono::seconds audio_report_interval {10};
 
+    /**
+     * @brief Timeouts in a row between two checks that the source still exists, 2 s apart.
+     */
+    static constexpr int source_check_timeouts {10};
+
+    int consecutive_timeouts {};  ///< Timeouts since the last complete frame.
     uint64_t stale_wakeups {};  ///< Waits that consumed a semaphore token without finding samples.
     uint64_t reported_converter_failures {};  ///< Converter failure count already reported.
     std::chrono::steady_clock::time_point last_audio_report {std::chrono::steady_clock::now()};  ///< Last summary report timestamp.

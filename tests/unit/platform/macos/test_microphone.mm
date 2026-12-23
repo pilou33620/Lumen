@@ -7,6 +7,7 @@
   #include "src/config.h"
   #include "src/platform/macos/av_audio.h"
   #include "src/platform/macos/sc_audio.h"
+  #include "src/utility.h"
 
   #include <objc/runtime.h>
 
@@ -20,6 +21,7 @@ namespace {
     static inline int fallback_status = 0;  ///< Injected fallback startup result.
     static inline int tap_calls = 0;  ///< Number of primary startup attempts.
     static inline int fallback_calls = 0;  ///< Number of fallback startup attempts.
+    static inline bool tap_buffers = false;  ///< Whether the injected primary sets up its sample buffer, which reading needs.
     std::string saved_sink;  ///< Configuration restored after the test.
     Method tap_method {};  ///< Primary startup method.
     Method fallback_method {};  ///< ScreenCaptureKit startup method.
@@ -40,6 +42,9 @@ namespace {
       EXPECT_EQ(rate, 48000u);
       EXPECT_EQ(frames, 240u);
       EXPECT_EQ(channels, 2);
+      if (tap_buffers) {
+        [static_cast<AVAudio *>(object) initializeAudioBuffer:channels];
+      }
       return tap_status;
     }
 
@@ -65,6 +70,7 @@ namespace {
       saved_sink = config::audio.sink;
       config::audio.sink = "ScreenCaptureKit";
       tap_status = fallback_status = tap_calls = fallback_calls = 0;
+      tap_buffers = false;
       tap_method = class_getInstanceMethod([AVAudio class], @selector(setupSystemTap:frameSize:channels:));
       fallback_method = class_getInstanceMethod([SCAudioCapture class], @selector(startCaptureWithSampleRate:channels:));
       ASSERT_NE(tap_method, nullptr);
@@ -147,5 +153,43 @@ TEST_F(MacosAudioFailover, StoppedFallbackIsRebuilt) {
   ASSERT_NE(mic, nullptr);
   std::vector<float> samples(480);
   EXPECT_EQ(mic->sample(samples), platf::capture_e::reinit);
+}
+
+/**
+ * @brief A silent source is kept while it exists and rebuilt once macOS says it is gone.
+ */
+TEST_F(MacosAudioFailover, GoneSourceIsRebuiltButASilentOneIsKept) {
+  static BOOL alive;
+  alive = YES;
+  const auto method = class_getInstanceMethod([AVAudio class], @selector(isSourceAlive));
+  const auto original = method_setImplementation(method, imp_implementationWithBlock(^BOOL(id) {
+                                                   return alive;
+                                                 }));
+  auto restore = util::fail_guard([method, original] {
+    method_setImplementation(method, original);
+  });
+
+  tap_buffers = true;
+  auto mic = open();
+  ASSERT_NE(mic, nullptr);
+  std::vector<float> samples(480);
+  for (int i = 0; i < 10; ++i) {
+    ASSERT_EQ(mic->sample(samples), platf::capture_e::timeout);
+  }
+
+  alive = NO;
+  for (int i = 0; i < 9; ++i) {
+    ASSERT_EQ(mic->sample(samples), platf::capture_e::timeout);
+  }
+  EXPECT_EQ(mic->sample(samples), platf::capture_e::reinit);
+}
+
+/**
+ * @brief A capture object that was never set up has no source.
+ */
+TEST_F(MacosAudioFailover, SourceIsNotAliveBeforeSetup) {
+  AVAudio *audio = [[AVAudio alloc] init];
+  EXPECT_FALSE([audio isSourceAlive]);
+  [audio release];
 }
 #endif

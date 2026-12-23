@@ -467,6 +467,30 @@ namespace platf {
   return result;
 }
 
+- (BOOL)isSourceAlive {
+  if (self->aggregateDeviceID != kAudioObjectUnknown) {
+    const AudioObjectPropertyAddress address = {kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    UInt32 alive = 0;
+    UInt32 size = sizeof(alive);
+    if (AudioObjectGetPropertyData(self->aggregateDeviceID, &address, 0, NULL, &size, &alive) != noErr || alive == 0) {
+      return NO;
+    }
+    // A restarted coreaudiod may give the old device ID to another device, but not the tap's one as well.
+    const AudioObjectPropertyAddress tapAddress = {kAudioTapPropertyFormat, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    return AudioObjectHasProperty(self->tapObjectID, &tapAddress) ? YES : NO;
+  }
+
+  if (!self.audioCaptureSession.isRunning) {
+    return NO;
+  }
+  for (AVCaptureInput *input in self.audioCaptureSession.inputs) {
+    if ([input isKindOfClass:[AVCaptureDeviceInput class]] && !((AVCaptureDeviceInput *) input).device.isConnected) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
 /**
  * @brief Generalized method for cleaning up system tap resources.
  * Safely cleans up Core Audio system tap components in reverse order of creation.
