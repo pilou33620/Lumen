@@ -154,6 +154,29 @@ namespace input {
     void release_held_keys();
 
     /**
+     * @brief Report whether a held key is scheduled to repeat.
+     *
+     * @return True when a key repeat is pending.
+     */
+    bool key_repeat_pending();
+
+    /**
+     * @brief Process one client mouse button packet on the calling thread.
+     *
+     * @param input Retained input state.
+     * @param button Moonlight mouse button number.
+     * @param release Whether the packet releases the button.
+     */
+    void send_mouse_button_packet(std::shared_ptr<input_t> &input, std::uint8_t button, bool release);
+
+    /**
+     * @brief Reset one stream's input state on the calling thread, as a disconnect does.
+     *
+     * @param input Retained input state.
+     */
+    void reset_stream_input(const std::shared_ptr<input_t> &input);
+
+    /**
      * @brief Validate raw protocol input bytes for a unit test.
      *
      * @param packet Raw packet bytes.

@@ -360,6 +360,7 @@ static CGError setSessionMode(CGDirectDisplayID displayID, CGDisplayModeRef mode
 static CGDirectDisplayID watchedID = 0;
 static CGDisplayModeRef wantedMode = NULL;
 static pid_t modeChangerPid = 0;  // app that was frontmost when the mode left wantedMode
+static CGDisplayModeRef lastSeenMode = NULL;  // mode at the previous evaluateMode()
 
 /**
  * @brief Whether two modes have the same size in points and in pixels.
@@ -410,8 +411,14 @@ static void evaluateMode(void) {
   NSString *bundle = front.bundleIdentifier;
   const BOOL settings = [bundle isEqualToString:@"com.apple.systempreferences"] || [bundle isEqualToString:@"com.apple.controlcenter"];
   const BOOL wanted = sameMode(current, wantedMode);
-  const vd_mode_action_t action = vd_mode_action(wanted, settings, modeChangerPid, modeChangerPid != 0 && kill(modeChangerPid, 0) == 0,
-                                                 front.processIdentifier, launchedRecently(front));
+  const BOOL changed = !lastSeenMode || !sameMode(current, lastSeenMode);
+  CGDisplayModeRelease(lastSeenMode);
+  lastSeenMode = CGDisplayModeRetain(current);
+  // Settings merely being in front is not a choice: only a mode that just changed was picked there.
+  const vd_mode_action_t action = settings && !wanted && !changed ?
+                                    VD_MODE_KEEP :
+                                    vd_mode_action(wanted, settings, modeChangerPid, modeChangerPid != 0 && kill(modeChangerPid, 0) == 0,
+                                                   front.processIdentifier, launchedRecently(front));
   if (action != VD_MODE_KEEP) {
     vdlog("Mode is %zux%zu, front %s (pid=%d), credited pid=%d: action %d\n", CGDisplayModeGetWidth(current),
             CGDisplayModeGetHeight(current), bundle.UTF8String ?: "?", front.processIdentifier, modeChangerPid, (int)action);
@@ -725,29 +732,31 @@ int main(int argc, const char *argv[]) {
     // Keep alive via CFRunLoop and handle main-display switch signals
     CFAbsoluteTime lastCheck = CFAbsoluteTimeGetCurrent();
     while (!shouldExit) {
-      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);  // signal flags are polled, the parent waits 250ms
-      // Also without a reconfiguration callback, which this process may not always get.
-      if (CFAbsoluteTimeGetCurrent() - lastCheck >= 1.0) {
-        lastCheck = CFAbsoluteTimeGetCurrent();
-        evaluateMode();
-      }
-      // Reparented to launchd: the host crashed or was killed, so release the display instead of
-      // leaving it as the main display and getting a second one at the next start.
-      if (getppid() == 1) {
-        vdlog("Parent process is gone, exiting\n");
-        break;
-      }
-      sig_atomic_t action = pendingMainAction;
-      if (action != 0) {
-        pendingMainAction = 0;
-        if (action == 1) {
-          // A reused display may still be in a closed game's mode; a game still running keeps its own.
-          if (modeChangerPid == 0 || kill(modeChangerPid, 0) != 0) {
-            restoreWantedMode("display reused");
+      @autoreleasepool {  // this loop never returns: drain what each round autoreleases
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);  // signal flags are polled, the parent waits 250ms
+        // Also without a reconfiguration callback, which this process may not always get.
+        if (CFAbsoluteTimeGetCurrent() - lastCheck >= 1.0) {
+          lastCheck = CFAbsoluteTimeGetCurrent();
+          evaluateMode();
+        }
+        // Reparented to launchd: the host crashed or was killed, so release the display instead of
+        // leaving it as the main display and getting a second one at the next start.
+        if (getppid() == 1) {
+          vdlog("Parent process is gone, exiting\n");
+          break;
+        }
+        sig_atomic_t action = pendingMainAction;
+        if (action != 0) {
+          pendingMainAction = 0;
+          if (action == 1) {
+            // A reused display may still be in a closed game's mode; a game still running keeps its own.
+            if (modeChangerPid == 0 || kill(modeChangerPid, 0) != 0) {
+              restoreWantedMode("display reused");
+            }
+            makeVirtualDisplayMain(resultID, width);
+          } else if (action == 2) {
+            restoreOriginalMain(resultID, originalMainID);
           }
-          makeVirtualDisplayMain(resultID, width);
-        } else if (action == 2) {
-          restoreOriginalMain(resultID, originalMainID);
         }
       }
     }

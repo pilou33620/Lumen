@@ -167,7 +167,7 @@ namespace platf {
         int wait_count = 0;
         while (length < sample_size * sizeof(float)) {
           if (!sc_audio_capture.isCapturing) {
-            return capture_e::error;
+            return capture_e::reinit;  // ScreenCaptureKit stopped the stream itself: rebuild it
           }
           [sc_audio_capture.samplesArrivedSignal lock];
           [sc_audio_capture.samplesArrivedSignal waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];

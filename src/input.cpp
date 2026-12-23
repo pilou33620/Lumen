@@ -901,6 +901,14 @@ namespace input {
 
       mouse_press[button] = !release;
     }
+
+    if (button == BUTTON_LEFT && !release && input->mouse_left_button_timeout > DISABLE_LEFT_BUTTON_DELAY) {
+      // Send the delayed release now, or this press would swallow it.
+      task_pool.cancel(input->mouse_left_button_timeout);
+      input->mouse_left_button_timeout = nullptr;
+      platf::button_mouse(platf_input, BUTTON_LEFT, true);
+    }
+
     /**
      * When Moonlight sends mouse input through absolute coordinates,
      * it's possible that BUTTON_RIGHT is pressed down immediately after releasing BUTTON_LEFT.
@@ -1200,9 +1208,11 @@ namespace input {
 
         if (key_press_repeat_id) {
           task_pool.cancel(key_press_repeat_id);
+          key_press_repeat_id = nullptr;
         }
 
-        if (config::input.key_repeat_delay.count() > 0) {
+        // Caps Lock toggles on every press, so repeating it would flip it back and forth.
+        if (config::input.key_repeat_delay.count() > 0 && map_keycode(keyCode) != 0x14 /* VK_CAPITAL */) {
           key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, keyCode, packet->flags, synthetic_modifiers).task_id;
         }
       } else {
@@ -2473,6 +2483,11 @@ namespace input {
   void reset_input_state(const std::shared_ptr<input_t> &input) {
     reset_mouse_buttons();
     reset_keyboard_keys();
+    // The keys above are released, so the modifiers tracked from them are too.
+    input->shortcutFlags = 0;
+    input->shift_keys = {};
+    input->control_keys = {};
+    input->alt_keys = {};
     reset_gamepads(input);
   }
 
@@ -2658,6 +2673,26 @@ namespace input {
 
     void release_held_keys() {
       reset_keyboard_keys();
+    }
+
+    bool key_repeat_pending() {
+      return key_press_repeat_id != nullptr;
+    }
+
+    void send_mouse_button_packet(std::shared_ptr<input_t> &input, std::uint8_t button, bool release) {
+      const std::uint32_t magic = release ? MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 : MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5;
+
+      NV_MOUSE_BUTTON_PACKET packet {};
+      packet.header.size = util::endian::big<std::uint32_t>(sizeof(packet) - sizeof(packet.header.size));
+      packet.header.magic = util::endian::little(magic);
+      packet.button = button;
+
+      // Button packets are never batched, so this matches passthrough_next_message().
+      ::input::passthrough(input, &packet);
+    }
+
+    void reset_stream_input(const std::shared_ptr<input_t> &input) {
+      reset_input_state(input);
     }
 
     bool is_valid_input_packet(std::span<const std::uint8_t> packet) {

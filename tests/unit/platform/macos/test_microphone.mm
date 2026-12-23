@@ -137,4 +137,15 @@ TEST_F(MacosAudioFailover, BothBackendsFail) {
   EXPECT_EQ(tap_calls, 1);
   EXPECT_EQ(fallback_calls, 1);
 }
+
+/**
+ * @brief A fallback stream that macOS stopped asks to be rebuilt instead of ending the session's audio.
+ */
+TEST_F(MacosAudioFailover, StoppedFallbackIsRebuilt) {
+  tap_status = -1;
+  auto mic = open();
+  ASSERT_NE(mic, nullptr);
+  std::vector<float> samples(480);
+  EXPECT_EQ(mic->sample(samples), platf::capture_e::reinit);
+}
 #endif

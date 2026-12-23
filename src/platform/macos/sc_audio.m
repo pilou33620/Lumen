@@ -7,7 +7,9 @@
 #import "sc_audio.h"
 
 API_AVAILABLE(macos(12.3))
-@implementation SCAudioCapture
+@implementation SCAudioCapture {
+    UInt8 _outputChannels;  ///< Frame width the consumer reads; only L/R carry audio.
+}
 
 + (BOOL)isAvailable {
     if (@available(macOS 12.3, *)) {
@@ -116,7 +118,8 @@ API_AVAILABLE(macos(12.3))
     config.capturesAudio = YES;
     config.excludesCurrentProcessAudio = YES;  // Don't capture our own audio output
     config.sampleRate = sampleRate;
-    config.channelCount = channels;
+    config.channelCount = 2;  // ScreenCaptureKit delivers stereo at most; the callback widens the frames
+    _outputChannels = channels;
 
     // Create the stream
     NSError *error = nil;
@@ -285,13 +288,13 @@ API_AVAILABLE(macos(12.3))
                     size_t samplesPerChannel = audioBufferList->mBuffers[0].mDataByteSize / sizeof(float);
 
                     // Allocate interleaved buffer
-                    size_t interleavedSize = samplesPerChannel * 2 * sizeof(float);
-                    float *interleavedData = (float *)malloc(interleavedSize);
+                    size_t interleavedSize = samplesPerChannel * _outputChannels * sizeof(float);
+                    float *interleavedData = (float *)calloc(1, interleavedSize);  // channels past L/R stay silent
 
                     if (interleavedData && leftChannel && rightChannel) {
                         for (size_t i = 0; i < samplesPerChannel; i++) {
-                            interleavedData[i * 2] = leftChannel[i];      // Left
-                            interleavedData[i * 2 + 1] = rightChannel[i]; // Right
+                            interleavedData[i * _outputChannels] = leftChannel[i];  // Left
+                            interleavedData[i * _outputChannels + 1] = rightChannel[i];  // Right
                         }
                         TPCircularBufferProduceBytes(&_audioSampleBuffer, interleavedData, interleavedSize);
                         free(interleavedData);

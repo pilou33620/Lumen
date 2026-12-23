@@ -395,6 +395,13 @@ namespace {
     }
 
     /**
+     * @brief Reset the stream's input state as a client disconnect does.
+     */
+    void disconnect() {
+      input::testing::reset_stream_input(stream_);
+    }
+
+    /**
      * @brief Take the recorded events as comparable tokens.
      *
      * @return Tokens for everything recorded since the last call.
@@ -915,4 +922,38 @@ TEST_F(KeyboardPassthroughTest, ReleasesTheRemappedRightAltForKeyRightaltToKeyWi
   input::testing::release_held_keys();
 
   EXPECT_EQ(taken(), (std::vector<std::string> {released(VKEY_LWIN)}));
+}
+
+TEST_F(KeyboardPassthroughTest, SchedulesNoRepeatForCapsLock) {
+  constexpr std::uint16_t VKEY_CAPITAL = 0x14;
+  config::input.key_repeat_delay = 1h;
+
+  press(VKEY_A);
+  EXPECT_TRUE(input::testing::key_repeat_pending());
+
+  // Caps Lock toggles on every press; it also takes over from the key repeating before it.
+  press(VKEY_CAPITAL);
+  EXPECT_FALSE(input::testing::key_repeat_pending());
+  release(VKEY_CAPITAL);
+
+  // The host key decides: a key remapped to Caps Lock does not repeat, a remapped Caps Lock does.
+  config::input.keybindings = {{VKEY_B, VKEY_CAPITAL}, {VKEY_CAPITAL, VKEY_ESCAPE}};
+  press(VKEY_B);
+  EXPECT_FALSE(input::testing::key_repeat_pending());
+  press(VKEY_CAPITAL);
+  EXPECT_TRUE(input::testing::key_repeat_pending());
+}
+
+TEST_F(KeyboardPassthroughTest, ForgetsHeldModifiersWhenTheClientDisconnects) {
+  constexpr std::uint16_t VKEY_N = 0x4E;
+  press(VKEY_LCONTROL, MODIFIER_CTRL);
+  press(VKEY_LMENU, MODIFIER_CTRL | MODIFIER_ALT);
+  press(VKEY_LSHIFT, MODIFIER_CTRL | MODIFIER_ALT | MODIFIER_SHIFT);
+
+  disconnect();
+  taken();
+
+  // With the modifiers still tracked, N would be swallowed as the cursor shortcut.
+  press(VKEY_N);
+  EXPECT_EQ(taken(), (std::vector<std::string> {pressed(VKEY_N)}));
 }

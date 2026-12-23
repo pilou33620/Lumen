@@ -19,6 +19,7 @@
 // moonlight-common-c includes
 extern "C" {
 #include <moonlight-common-c/src/Input.h>
+#include <moonlight-common-c/src/Limelight.h>
 }
 
 // local includes
@@ -296,4 +297,30 @@ TEST_F(InputGamepadSessionTest, RefreshesSharedVirtualInputAfterLicenseStateChan
   EXPECT_NE(context().keyboard->device_id(), original_keyboard_id);
   EXPECT_NE(context().mouse->device_id(), original_mouse_id);
   EXPECT_EQ(runtime().active_device_count(), active_devices);
+}
+
+TEST_F(InputGamepadSessionTest, LeftPressSendsTheDelayedReleaseFirst) {
+  config::input.mouse = true;
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "mouse-button-client");
+  ASSERT_NE(stream_input, nullptr);
+  ASSERT_NE(context().mouse, nullptr);
+  const auto &mouse = *context().mouse;
+  const auto submitted = mouse.submit_count();
+
+  input::testing::send_mouse_button_packet(stream_input, BUTTON_LEFT, false);
+  input::testing::send_mouse_button_packet(stream_input, BUTTON_LEFT, true);
+  EXPECT_EQ(mouse.submit_count(), submitted + 1);  // the release is still delayed
+
+  input::testing::send_mouse_button_packet(stream_input, BUTTON_LEFT, false);
+  EXPECT_EQ(mouse.submit_count(), submitted + 3);
+  EXPECT_EQ(mouse.last_submitted_event().button, lvh::MouseButton::left);
+  EXPECT_TRUE(mouse.last_submitted_event().pressed);
+
+  // No release is pending any more, so a right press stays held instead of becoming a click.
+  input::testing::send_mouse_button_packet(stream_input, BUTTON_RIGHT, false);
+  EXPECT_EQ(mouse.submit_count(), submitted + 4);
+  EXPECT_EQ(mouse.last_submitted_event().button, lvh::MouseButton::right);
+  EXPECT_TRUE(mouse.last_submitted_event().pressed);
+
+  input::testing::reset_stream_input(stream_input);
 }

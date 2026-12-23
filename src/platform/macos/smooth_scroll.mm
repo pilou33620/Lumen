@@ -364,7 +364,8 @@ namespace platf::macos {
 
         std::unique_lock<std::mutex> lock(scroll_mutex);
         if (!scroll_in_progress) {
-          scroll_cv.wait_for(lock, release_threshold, [&] {
+          // A new gesture notifies; the timeout only bounds a missed stop and paces the diagnostics.
+          scroll_cv.wait_for(lock, std::chrono::seconds(1), [&] {
             return scroll_thread_stop.load(std::memory_order_relaxed) || scroll_in_progress;
           });
         } else {

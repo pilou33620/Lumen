@@ -1816,6 +1816,9 @@ namespace video {
               return;
             }
 
+            // capture() reads display_cursor when it starts, so a toggle that led here must not restart it again.
+            switch_cursor_event->try_pop();
+
             display_wp = disp;
 
             reinit_event.reset();
@@ -3017,6 +3020,8 @@ namespace video {
       }
       hdr_event->raise(std::move(hdr_info));
 
+      const int first_frame_nr = frame_nr;
+
       encode_run(
         frame_nr,
         mail,
@@ -3028,6 +3033,12 @@ namespace video {
         *ref->encoder_p,
         channel_data
       );
+
+      // Nothing was encoded: the encoder could not start, so do not retry in a tight loop.
+      if (frame_nr == first_frame_nr && !ref->reinit_event.peek() && !shutdown_event->peek() && images->running()) {
+        display.reset();  // the capture thread waits for this reference before it reinitializes
+        std::this_thread::sleep_for(200ms);
+      }
     }
   }
 
@@ -3113,7 +3124,8 @@ namespace video {
 
     session->request_idr_frame();
 
-    auto packets = mail::man->queue<packet_t>(mail::video_packets);
+    // Private queue: the broadcast thread of a session starting meanwhile must never see probe packets.
+    auto packets = std::make_shared<safe::mail_raw_t>()->queue<packet_t>(mail::video_packets);
     while (!packets->peek()) {
       if (encode(1, *session, packets, nullptr, {})) {
         return -1;
@@ -3261,17 +3273,22 @@ namespace video {
       auto test_yuv444 = [&](auto &flag_map, auto video_format) {
         const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 1, video_format, 0, 1, 0};
 
-        reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
-        if (!disp) {
+        if (!flag_map[encoder_t::PASSED]) {
           return;
         }
-        if (!flag_map[encoder_t::PASSED]) {
+        if (!(encoder.flags & YUV444_SUPPORT)) {
+          flag_map[encoder_t::YUV444] = false;
+          return;
+        }
+
+        reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
+        if (!disp) {
           return;
         }
 
         auto encoder_codec_name = encoder.codec_from_config(config).name;
 
-        if ((encoder.flags & YUV444_SUPPORT) && disp->is_codec_supported(encoder_codec_name, config) && validate_config(disp, encoder, config) >= 0) {
+        if (disp->is_codec_supported(encoder_codec_name, config) && validate_config(disp, encoder, config) >= 0) {
           flag_map[encoder_t::YUV444] = true;
         } else {
           flag_map[encoder_t::YUV444] = false;
@@ -3281,11 +3298,12 @@ namespace video {
       auto test_yuv420_hdr = [&](auto &flag_map, auto video_format) {
         const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 3, video_format, 1, 0, 0};
 
-        reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
-        if (!disp) {
+        if (!flag_map[encoder_t::PASSED]) {
           return;
         }
-        if (!flag_map[encoder_t::PASSED]) {
+
+        reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
+        if (!disp) {
           return;
         }
 
@@ -3301,17 +3319,22 @@ namespace video {
       auto test_yuv444_hdr = [&](auto &flag_map, auto video_format) {
         const config_t config = {1920, 1080, 60, 6000, 1000, 1, 0, 3, video_format, 1, 1, 0};
 
-        reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
-        if (!disp) {
+        if (!flag_map[encoder_t::PASSED]) {
           return;
         }
-        if (!flag_map[encoder_t::PASSED]) {
+        if (!(encoder.flags & YUV444_SUPPORT)) {
+          flag_map[encoder_t::DYNAMIC_RANGE_YUV444] = false;
+          return;
+        }
+
+        reset_display(disp, encoder.platform_formats->dev_type, output_name, config);
+        if (!disp) {
           return;
         }
 
         auto encoder_codec_name = encoder.codec_from_config(config).name;
 
-        if ((encoder.flags & YUV444_SUPPORT) && disp->is_codec_supported(encoder_codec_name, config) && validate_config(disp, encoder, config) >= 0) {
+        if (disp->is_codec_supported(encoder_codec_name, config) && validate_config(disp, encoder, config) >= 0) {
           flag_map[encoder_t::DYNAMIC_RANGE_YUV444] = true;
         } else {
           flag_map[encoder_t::DYNAMIC_RANGE_YUV444] = false;
@@ -3360,7 +3383,7 @@ namespace video {
 
     // Restart encoder selection
     auto previous_encoder = chosen_encoder;
-    chosen_encoder = nullptr;
+    encoder_t *selected_encoder = nullptr;  // chosen_encoder stays valid for a session that starts during the probe
     active_hevc_mode = config::video.hevc_mode;
     active_av1_mode = config::video.av1_mode;
     last_encoder_probe_supported_ref_frames_invalidation = false;
@@ -3415,14 +3438,14 @@ namespace video {
           adjust_encoder_constraints_hevc(encoder);
           adjust_encoder_constraints_av1(encoder);
 
-          chosen_encoder = encoder;
+          selected_encoder = encoder;
           break;
         }
 
         pos++;
       });
 
-      if (chosen_encoder == nullptr) {
+      if (selected_encoder == nullptr) {
         BOOST_LOG(error) << "Couldn't find any working encoder matching ["sv << config::video.encoder << ']';
       }
     }
@@ -3430,7 +3453,7 @@ namespace video {
     BOOST_LOG(info) << "// Testing for available encoders, this may generate errors. You can safely ignore those errors. //"sv;
 
     // If we haven't found an encoder yet, but we want one with specific codec support, search for that now.
-    if (chosen_encoder == nullptr && (active_hevc_mode >= 2 || active_av1_mode >= 2)) {
+    if (selected_encoder == nullptr && (active_hevc_mode >= 2 || active_av1_mode >= 2)) {
       KITTY_WHILE_LOOP(auto pos = std::begin(encoder_list), pos != std::end(encoder_list), {
         auto encoder = *pos;
 
@@ -3464,18 +3487,18 @@ namespace video {
           continue;
         }
 
-        chosen_encoder = encoder;
+        selected_encoder = encoder;
         break;
       });
 
-      if (chosen_encoder == nullptr) {
+      if (selected_encoder == nullptr) {
         BOOST_LOG(error) << "Couldn't find any working encoder that meets HEVC/AV1 requirements"sv;
       }
     }
 
     // If no encoder was specified or the specified encoder was unusable, keep trying
     // the remaining encoders until we find one that passes validation.
-    if (chosen_encoder == nullptr) {
+    if (selected_encoder == nullptr) {
       KITTY_WHILE_LOOP(auto pos = std::begin(encoder_list), pos != std::end(encoder_list), {
         auto encoder = *pos;
 
@@ -3491,12 +3514,12 @@ namespace video {
         adjust_encoder_constraints_hevc(encoder);
         adjust_encoder_constraints_av1(encoder);
 
-        chosen_encoder = encoder;
+        selected_encoder = encoder;
         break;
       });
     }
 
-    if (chosen_encoder == nullptr) {
+    if (selected_encoder == nullptr) {
       const auto output_name {display_device::map_output_name(config::video.output_name)};
       BOOST_LOG(fatal) << "Unable to find display or encoder during startup."sv;
       if (!config::video.adapter_name.empty() || !output_name.empty()) {
@@ -3506,6 +3529,7 @@ namespace video {
       }
       return -1;
     }
+    chosen_encoder = selected_encoder;
 
     BOOST_LOG(info);
     BOOST_LOG(info) << "// Ignore any errors mentioned above, they are not relevant. //"sv;

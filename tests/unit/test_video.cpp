@@ -23,6 +23,7 @@ extern "C" {
 
 // local includes
 #include <src/config.h>
+#include <src/globals.h>
 #include <src/video.h>
 
 using namespace std::literals;
@@ -96,6 +97,18 @@ TEST(NvencAvcodecOptionsTest, UsesVersionStablePresetAndSpatialAqNames) {
 
 TEST_P(EncoderTest, ValidateEncoder) {
   // todo:: test something besides fixture setup
+}
+
+/**
+ * @brief A probe leaves the packet queue shared by the running streams alone.
+ */
+TEST_P(EncoderTest, ProbeLeavesStreamPacketsAlone) {
+  auto stream_packets = mail::man->queue<video::packet_t>(mail::video_packets);
+  stream_packets->raise(std::make_unique<video::packet_raw_generic>(std::vector<std::uint8_t> {}, 1, true));
+
+  EXPECT_TRUE(video::validate_encoder(*GetParam(), false));
+
+  EXPECT_TRUE(stream_packets->peek());
 }
 
 /**
