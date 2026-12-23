@@ -9,6 +9,7 @@
 // standard includes
 #include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 #include <vector>
 
@@ -133,10 +134,44 @@ TEST_F(ClientAuthorizationTest, MultipleClientsPersistAndUnpairIndependently) {
 
 TEST_F(ClientAuthorizationTest, DuplicateCertificateIdentityFailsClosed) {
   const auto credentials = test_utils::certificates::generate_ca_credentials();
-  ASSERT_FALSE(nvhttp::test_support::add_client("first", credentials.x509, true).empty());
-  ASSERT_FALSE(nvhttp::test_support::add_client("second", credentials.x509, true).empty());
+  nlohmann::json devices = nlohmann::json::array();
+  for (const auto *name : {"first", "second"}) {
+    devices.push_back({{"name", name}, {"uuid", name}, {"cert", credentials.x509}, {"enabled", true}});
+  }
+  std::ofstream(config::nvhttp.file_state) << nlohmann::json {{"root", {{"uniqueid", "test"}, {"named_devices", devices}}}};
+  nvhttp::test_support::reload_client_state();
+  ASSERT_EQ(nvhttp::get_all_clients().size(), 2);
 
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
+
+  // Pairing again repairs such a state file.
+  ASSERT_FALSE(nvhttp::test_support::add_client("third", credentials.x509, true).empty());
+  EXPECT_EQ(nvhttp::get_all_clients().size(), 1);
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
+}
+
+TEST_F(ClientAuthorizationTest, PairingAgainReplacesTheOldRecord) {
+  const auto credentials = test_utils::certificates::generate_ca_credentials();
+  const auto other_credentials = test_utils::certificates::generate_ca_credentials("Sunshine Other Client");
+  ASSERT_FALSE(nvhttp::test_support::add_client("other", other_credentials.x509, true).empty());
+  ASSERT_FALSE(nvhttp::test_support::add_client("first", credentials.x509, false).empty());
+  const auto uuid = nvhttp::test_support::add_client("second", credentials.x509, true);
+
+  EXPECT_EQ(nvhttp::get_all_clients().size(), 2);
+  EXPECT_EQ(nvhttp::get_cert_by_uuid(uuid), credentials.x509);
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(other_credentials.x509));
+}
+
+TEST_F(ClientAuthorizationTest, StateFileIsOnlyReadableByItsOwner) {
+  constexpr auto owner_only = fs::perms::owner_read | fs::perms::owner_write;
+  nvhttp::erase_all_clients();
+  EXPECT_EQ(fs::status(config::nvhttp.file_state).permissions(), owner_only);
+
+  fs::permissions(config::nvhttp.file_state, owner_only | fs::perms::group_read | fs::perms::others_read);
+  nvhttp::erase_all_clients();
+  EXPECT_EQ(fs::status(config::nvhttp.file_state).permissions(), owner_only);
+  EXPECT_FALSE(fs::exists(config::nvhttp.file_state + ".tmp"));
 }
 
 TEST_F(ClientAuthorizationTest, ConcurrentStateChangesRemainConsistent) {

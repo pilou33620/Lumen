@@ -547,7 +547,8 @@ namespace confighttp {
     headers.emplace("Content-Type", "application/json");
     headers.emplace("X-Frame-Options", "DENY");
     headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
-    response->write(output_tree.dump(), headers);
+    // Client-supplied names can hold invalid UTF-8, on which a plain dump() throws.
+    response->write(output_tree.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), headers);
   }
 
   /**
@@ -782,7 +783,7 @@ namespace confighttp {
     headers.emplace("X-Frame-Options", "DENY");
     headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
 
-    response->write(code, tree.dump(), headers);
+    response->write(code, tree.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), headers);
   }
 
   /**
@@ -804,7 +805,7 @@ namespace confighttp {
     headers.emplace("X-Frame-Options", "DENY");
     headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
 
-    response->write(code, tree.dump(), headers);
+    response->write(code, tree.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), headers);
   }
 
   /**
@@ -1365,7 +1366,9 @@ namespace confighttp {
         return a["name"].get<std::string>() < b["name"].get<std::string>();
       });
 
-      file_handler::write_file(config::stream.file_apps.c_str(), file_tree.dump(4));
+      if (file_handler::write_file(config::stream.file_apps.c_str(), file_tree.dump(4))) {
+        throw std::runtime_error("Couldn't write the file");
+      }
       proc::refresh(config::stream.file_apps);
 
       output_tree["status"] = true;
@@ -1441,7 +1444,9 @@ namespace confighttp {
       }
       file_tree["apps"] = new_apps;
 
-      file_handler::write_file(config::stream.file_apps.c_str(), file_tree.dump(4));
+      if (file_handler::write_file(config::stream.file_apps.c_str(), file_tree.dump(4))) {
+        throw std::runtime_error("Couldn't write the file");
+      }
       proc::refresh(config::stream.file_apps);
 
       output_tree["status"] = true;
@@ -1700,7 +1705,9 @@ namespace confighttp {
         // we should migrate the config file to straight JSON and get rid of all this nonsense
         config_stream << k << " = " << (v.is_string() ? v.get<std::string>() : v.dump()) << std::endl;
       }
-      file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
+      if (file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str())) {
+        throw std::runtime_error("Couldn't write the file");
+      }
       output_tree["status"] = true;
       send_response(response, output_tree);
     } catch (std::exception &e) {
@@ -1915,9 +1922,11 @@ namespace confighttp {
           if (newPassword.empty() || newPassword != confirmPassword) {
             errors.emplace_back("Password Mismatch");
           } else {
-            http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword);
-            http::reload_user_creds(config::sunshine.credentials_file);
-            output_tree["status"] = true;
+            if (http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword) || http::reload_user_creds(config::sunshine.credentials_file)) {
+              errors.emplace_back("Could not save the credentials, see the log");
+            } else {
+              output_tree["status"] = true;
+            }
           }
         } else {
           errors.emplace_back("Invalid Current Credentials");
@@ -2595,6 +2604,9 @@ namespace confighttp {
     server.config.reuse_address = true;
     server.config.address = net::get_bind_address(address_family);
     server.config.port = port_https;
+    // The chunked-body reader calls on_error without checking that it is set.
+    server.on_error = [](auto, const auto &) {
+    };
     // A PIN check waits up to ping_timeout for the client; a second thread keeps the rest of the UI answering meanwhile.
     server.config.thread_pool_size = 2;
     // The handlers were written for a single thread (config and apps files are rewritten in place), so

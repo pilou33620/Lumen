@@ -45,10 +45,11 @@ namespace file_handler {
    * @brief Writes a file.
    * @param path The path of the file.
    * @param contents The contents to write.
+   * @param owner_only Whether only the owner may read the file (mode 0600), for files that hold secrets.
    * @return ``0`` on success, ``-1`` on failure.
    * @examples
    * int write_status = write_file("path/to/file", "file contents");
    * @examples_end
    */
-  int write_file(const char *path, const std::string_view &contents);
+  int write_file(const char *path, const std::string_view &contents, bool owner_only = false);
 }  // namespace file_handler

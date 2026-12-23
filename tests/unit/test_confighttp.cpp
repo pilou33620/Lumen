@@ -331,6 +331,7 @@ protected:
     server->resource["^/pairing-test$"]["DELETE"] = confighttp::cancelPairing;
     server->resource["^/pairing-test$"]["GET"] = confighttp::getPendingPairings;
     server->resource["^/pairing-test$"]["POST"] = confighttp::savePin;
+    server->resource["^/password-test$"]["POST"] = confighttp::savePassword;
     server->resource["^/portal-token-reset-test$"]["POST"] = confighttp::resetPortalToken;
 
     // Start server
@@ -392,13 +393,14 @@ protected:
   /**
    * @brief Insert a test pairing request into the production pending-session registry.
    *
+   * @param device_name Device name reported by the client.
    * @return Unguessable approval identifier assigned to the request.
    */
-  static std::string insert_pending_pairing() {
+  static std::string insert_pending_pairing(std::string device_name = "REST client") {
     nvhttp::pair_session_t session;
     session.client.uniqueID = "rest-api-client";
     session.async_insert_pin.salt = "ff5dc6eda99339a8a0793e216c4257c4";
-    session.async_insert_pin.device_name = "REST client";
+    session.async_insert_pin.device_name = std::move(device_name);
     session.async_insert_pin.address = "192.0.2.30";
 
     std::string pairing_id;
@@ -617,6 +619,48 @@ TEST_F(ConfigHttpTest, PairingRestApiListsAuthenticatedPendingRequests) {
   EXPECT_EQ(body.at("pairings").front().at("id"), pairing_id);
   EXPECT_EQ(body.at("pairings").front().at("name"), "REST client");
   EXPECT_EQ(body.at("pairings").front().at("address"), "192.0.2.30");
+}
+
+TEST_F(ConfigHttpTest, PairingRestApiListsDeviceNamesThatAreNotUtf8) {
+  insert_pending_pairing("\xFF");
+  SimpleWeb::CaseInsensitiveMultimap headers;
+  headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
+
+  const auto response = client->request("GET", "/pairing-test", "", headers);
+  ASSERT_EQ(response->status_code, "200 OK");
+  const auto body = nlohmann::json::parse(response->content.string());
+  ASSERT_EQ(body.at("pairings").size(), 1);
+  EXPECT_EQ(body.at("pairings").front().at("name"), "\xEF\xBF\xBD");
+}
+
+TEST_F(ConfigHttpTest, PasswordChangeReportsWhetherItWasSaved) {
+  const auto saved_credentials_file = config::sunshine.credentials_file;
+  const auto credentials_path = test_web_dir / "credentials.json";
+  config::sunshine.credentials_file = credentials_path.string();
+  std::ofstream(credentials_path) << "not json";
+
+  SimpleWeb::CaseInsensitiveMultimap headers;
+  headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
+  headers.emplace("Content-Type", "application/json");
+  headers.emplace("Origin", std::format("https://localhost:{}", port));
+  const auto request = nlohmann::json {
+    {"currentUsername", "testuser"},
+    {"currentPassword", "testpass"},
+    {"newPassword", "newpass"},
+    {"confirmNewPassword", "newpass"},
+  }
+                         .dump();
+
+  const auto refused = client->request("POST", "/password-test", request, headers);
+  EXPECT_EQ(refused->status_code, "400 Bad Request");
+  EXPECT_TRUE(refused->content.string().contains("Could not save the credentials"));
+
+  std::filesystem::remove(credentials_path);
+  const auto accepted = client->request("POST", "/password-test", request, headers);
+  EXPECT_EQ(accepted->status_code, "200 OK");
+  EXPECT_EQ(config::sunshine.password, util::hex(crypto::hash("newpass" + config::sunshine.salt)).to_string());
+
+  config::sunshine.credentials_file = saved_credentials_file;
 }
 
 TEST_F(ConfigHttpTest, PairingRestApiRejectsMalformedFieldsWithoutConsumingRequest) {

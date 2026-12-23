@@ -5,11 +5,40 @@
 // test includes
 #include "../tests_common.h"
 
+// standard includes
+#include <filesystem>
+#include <fstream>
+
 // lib includes
 #include <curl/curl.h>
 
 // local includes
+#include <src/file_handler.h>
 #include <src/httpcommon.h>
+
+TEST(SaveUserCredsTest, CredentialsAreOnlyReadableByTheirOwner) {
+  const auto file = std::filesystem::path {SUNSHINE_TEST_BIN_DIR} / "save_user_creds_test.json";
+  constexpr auto owner_only = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+  std::filesystem::remove(file);
+
+  // New file.
+  ASSERT_EQ(http::save_user_creds(file.string(), "user", "password"), 0);
+  EXPECT_EQ(std::filesystem::status(file).permissions(), owner_only);
+
+  // File left readable by everyone by an older version.
+  std::ofstream(file, std::ios::trunc) << R"({"other": "kept"})";
+  std::filesystem::permissions(file, owner_only | std::filesystem::perms::group_read | std::filesystem::perms::others_read);
+  ASSERT_EQ(http::save_user_creds(file.string(), "user", "password"), 0);
+  EXPECT_EQ(std::filesystem::status(file).permissions(), owner_only);
+  EXPECT_TRUE(file_handler::read_file(file.c_str()).contains("kept"));
+  EXPECT_FALSE(std::filesystem::exists(file.string() + ".tmp"));
+
+  std::filesystem::remove(file);
+}
+
+TEST(SaveUserCredsTest, WriteFailureIsReported) {
+  EXPECT_NE(http::save_user_creds("missing-folder/creds.json", "user", "password"), 0);
+}
 
 struct UrlEscapeTest: BaseTest, testing::WithParamInterface<std::tuple<std::string, std::string>> {};
 

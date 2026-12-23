@@ -7,6 +7,7 @@
 #include "../tests_common.h"
 
 // standard includes
+#include <filesystem>
 #include <format>
 
 // local includes
@@ -98,4 +99,34 @@ TEST_P(FileHandlerTests, ReadFileTest) {
 TEST(FileHandlerTests, ReadMissingFileTest) {
   // read missing file
   EXPECT_EQ(file_handler::read_file("non-existing-file.txt"), "");
+}
+
+TEST(FileHandlerTests, OverwriteKeepsSymlinkAndMode) {
+  const auto folder = std::filesystem::path {SUNSHINE_TEST_BIN_DIR} / "write_file_symlink_test";
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directories(folder);
+  const auto target = folder / "target.txt";
+  const auto link = folder / "link.txt";
+  constexpr auto mode = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::group_read;
+
+  ASSERT_EQ(file_handler::write_file(target.c_str(), "old"), 0);
+  std::filesystem::permissions(target, mode);
+  std::filesystem::create_symlink(target, link);
+
+  ASSERT_EQ(file_handler::write_file(link.c_str(), "new"), 0);
+  EXPECT_TRUE(std::filesystem::is_symlink(link));
+  EXPECT_EQ(file_handler::read_file(target.c_str()), "new");
+  EXPECT_EQ(std::filesystem::status(target).permissions(), mode);
+  EXPECT_FALSE(std::filesystem::exists(target.string() + ".tmp"));
+
+  // The temporary file cannot be created: the file is written in place.
+  std::filesystem::create_directory(target.string() + ".tmp");
+  ASSERT_EQ(file_handler::write_file(link.c_str(), "in place"), 0);
+  EXPECT_EQ(file_handler::read_file(target.c_str()), "in place");
+
+  std::filesystem::remove_all(folder);
+}
+
+TEST(FileHandlerTests, WriteIntoMissingFolderFails) {
+  EXPECT_NE(file_handler::write_file("missing-folder/file.txt", "text"), 0);
 }

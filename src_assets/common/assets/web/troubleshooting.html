@@ -724,8 +724,11 @@
           });
 
         this.logInterval = setInterval(() => {
-          this.refreshLogs();
+          if (!document.hidden) this.refreshLogs();
         }, 5000);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) this.refreshLogs();
+        });
         this.refreshLogs();
         this.refreshClients();
       },
@@ -734,10 +737,15 @@
       },
       methods: {
         refreshLogs() {
+          if (this._logsPending) return;
+          this._logsPending = true;
           fetch("./api/logs",)
             .then((r) => r.text())
             .then((r) => {
               this.logs = r;
+            })
+            .finally(() => {
+              this._logsPending = false;
             });
         },
         closeApp() {

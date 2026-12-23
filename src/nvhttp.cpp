@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <format>
 #include <mutex>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -284,7 +286,11 @@ namespace nvhttp {
     root.add_child("root.named_devices"s, named_cert_nodes);
 
     try {
-      pt::write_json(config::nvhttp.file_state, root);
+      std::ostringstream data;
+      pt::write_json(data, root);
+      if (file_handler::write_file(config::nvhttp.file_state.c_str(), data.str(), true)) {
+        throw std::runtime_error("write failed");
+      }
     } catch (std::exception &e) {
       BOOST_LOG(error) << "Couldn't write "sv << config::nvhttp.file_state << ": "sv << e.what();
       return;
@@ -450,6 +456,10 @@ namespace nvhttp {
     named_cert.uuid = uuid_util::uuid_t::generate().string();
 
     std::lock_guard lock {client_auth_mutex()};
+    // Pairing again replaces the old record: is_client_enabled() refuses duplicated identities.
+    std::erase_if(client_root.named_devices, [&](const auto &device) {
+      return device.cert == named_cert.cert;
+    });
     client_root.named_devices.emplace_back(std::move(named_cert));
     rebuild_client_cert_chain();
 
@@ -597,8 +607,20 @@ namespace nvhttp {
     expire_pair_sessions_unlocked(now);
     pairing_id.clear();
 
-    if (map_id_sess.contains(sess.client.uniqueID)) {
-      return pair_session_insert_e::ALREADY_EXISTS;
+    if (const auto it = map_id_sess.find(sess.client.uniqueID); it != map_id_sess.end()) {
+      auto &old = it->second;
+      // The same device asking again before any PIN was entered replaces its own abandoned request.
+      if (old.last_phase != PAIR_PHASE::NONE || old.client.cert.empty() || old.client.cert != sess.client.cert || old.async_insert_pin.address != sess.async_insert_pin.address) {
+        return pair_session_insert_e::ALREADY_EXISTS;
+      }
+
+      pt::ptree tree;
+      tree.put("root.paired", 0);
+      tree.put("root.<xmlattr>.status_code", 409);
+      tree.put("root.<xmlattr>.status_message", "Replaced by a newer pairing request");
+      write_pairing_response(old, tree);
+      complete_pairing(old, false);
+      map_id_sess.erase(it);
     }
     if (map_id_sess.size() >= MAX_PENDING_PAIRING_SESSIONS) {
       return pair_session_insert_e::FULL;
@@ -1380,6 +1402,11 @@ namespace nvhttp {
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
 
+    // Keeps the RTSP launch timeout from releasing the virtual display prepared below.
+    ++rtsp_stream::launches_preparing;
+    auto preparing = util::fail_guard([]() {
+      --rtsp_stream::launches_preparing;
+    });
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
       revert_display_configuration = true;
@@ -1509,6 +1536,11 @@ namespace nvhttp {
       }
     });
 
+    // Keeps the RTSP launch timeout from releasing the virtual display prepared below.
+    ++rtsp_stream::launches_preparing;
+    auto preparing = util::fail_guard([]() {
+      --rtsp_stream::launches_preparing;
+    });
     if (no_active_sessions) {
       revert_display_configuration = true;
 
@@ -1740,20 +1772,40 @@ namespace nvhttp {
     http_server.config.address = net::get_bind_address(address_family);
     http_server.config.port = port_http;
 
-    auto accept_and_run = [&](auto *http_server) {
-      try {
-        std::string name = "nvhttp::" + std::to_string(http_server->config.port);
-        platf::set_thread_name(name);
-        http_server->start();
-      } catch (boost::system::system_error &err) {
-        // It's possible the exception gets thrown after calling http_server->stop() from a different thread
-        if (shutdown_event->peek()) {
-          return;
-        }
+    // Every route is a GET; the largest one, /pair, carries a few KB in its URL.
+    https_server.config.max_request_streambuf_size = 64 * 1024;
+    http_server.config.max_request_streambuf_size = 64 * 1024;
 
-        BOOST_LOG(fatal) << "Couldn't start http server on ports ["sv << port_https << ", "sv << port_https << "]: "sv << err.what();
-        shutdown_event->raise(true);
-        return;
+    // The chunked-body reader calls on_error without checking that it is set.
+    https_server.on_error = [](auto, const auto &) {
+    };
+    http_server.on_error = [](auto, const auto &) {
+    };
+
+    auto accept_and_run = [&](auto *http_server) {
+      // An oversized body makes the reader throw: drop that request and keep serving the others.
+      for (bool started = false; !shutdown_event->peek();) {
+        try {
+          if (std::exchange(started, true)) {
+            http_server->io_service->run();
+          } else {
+            std::string name = "nvhttp::" + std::to_string(http_server->config.port);
+            platf::set_thread_name(name);
+            http_server->start();
+          }
+          return;
+        } catch (boost::system::system_error &err) {
+          // It's possible the exception gets thrown after calling http_server->stop() from a different thread
+          if (shutdown_event->peek()) {
+            return;
+          }
+
+          BOOST_LOG(fatal) << "Couldn't start http server on ports ["sv << port_https << ", "sv << port_https << "]: "sv << err.what();
+          shutdown_event->raise(true);
+          return;
+        } catch (const std::exception &err) {
+          BOOST_LOG(error) << "HTTP request dropped: "sv << err.what();
+        }
       }
     };
     std::jthread ssl {accept_and_run, &https_server};
@@ -1767,6 +1819,13 @@ namespace nvhttp {
 
     ssl.join();
     tcp.join();
+
+    // Parked pairing responses point into the servers' io_context, so drop them before the servers go.
+    std::scoped_lock lock {map_id_sess_mutex()};
+    for (auto &[_, sess] : map_id_sess) {
+      complete_pairing(sess, false);
+    }
+    map_id_sess.clear();
   }
 
   void erase_all_clients() {

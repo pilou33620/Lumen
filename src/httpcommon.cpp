@@ -6,6 +6,8 @@
 
 // standard includes
 #include <filesystem>
+#include <sstream>
+#include <stdexcept>
 #include <utility>
 
 // lib includes
@@ -100,7 +102,11 @@ namespace http {
     outputTree.put("salt", salt);
     outputTree.put("password", util::hex(crypto::hash(password + salt)).to_string());
     try {
-      pt::write_json(file, outputTree);
+      std::ostringstream data;
+      pt::write_json(data, outputTree);
+      if (file_handler::write_file(file.c_str(), data.str(), true)) {
+        throw std::runtime_error("write failed");
+      }
     } catch (std::exception &e) {
       BOOST_LOG(error) << "error writing to the credentials file, perhaps try this again as an administrator? Details: "sv << e.what();
       return -1;
@@ -175,7 +181,7 @@ namespace http {
       return -1;
     }
 
-    if (file_handler::write_file(pkey.c_str(), creds.pkey)) {
+    if (file_handler::write_file(pkey.c_str(), creds.pkey, true)) {
       BOOST_LOG(error) << "Couldn't open ["sv << config::nvhttp.pkey << ']';
       return -1;
     }

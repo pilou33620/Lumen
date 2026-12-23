@@ -588,6 +588,66 @@ TEST_F(PairingHttpHandlerTest, DuplicateAndCapacityErrorsReturnImmediately) {
   EXPECT_NE(request(server_certificate_target("overflow")).find("status_code=\"503\""), std::string::npos);
 }
 
+TEST_F(PairingHttpHandlerTest, RetryAnswersTheAbandonedRequest) {
+  std::packaged_task<std::string()> abandoned_task {[this]() {
+    return request(server_certificate_target("retry"));
+  }};
+  auto abandoned = abandoned_task.get_future();
+  std::jthread abandoned_thread {std::move(abandoned_task)};
+  const auto abandoned_id = wait_for_pending_pairing();
+  ASSERT_FALSE(abandoned_id.empty());
+
+  std::packaged_task<std::string()> retry_task {[this]() {
+    return request(server_certificate_target("retry"));
+  }};
+  auto retry = retry_task.get_future();
+  std::jthread retry_thread {std::move(retry_task)};
+  EXPECT_NE(abandoned.get().find("Replaced by a newer pairing request"), std::string::npos);
+
+  const auto retry_id = wait_for_pending_pairing();
+  EXPECT_NE(retry_id, abandoned_id);
+  EXPECT_TRUE(cancel_pairing(retry_id));
+  EXPECT_NE(retry.get().find("cancelled by operator"), std::string::npos);
+}
+
+TEST(GameStreamHttpServerTest, SurvivesTruncatedAndOversizedBodies) {
+  // Same settings as the two servers in nvhttp::start().
+  SimpleWeb::Server<SimpleWeb::HTTP> server;
+  server.config.port = 0;
+  server.config.max_request_streambuf_size = 64 * 1024;
+  server.on_error = [](auto, const auto &) {
+  };
+  server.default_resource["GET"] = [](auto response, auto) {
+    response->write("alive");
+  };
+  std::promise<unsigned short> assigned_port;
+  std::jthread server_thread {[&]() {
+    server.start([&](const unsigned short port) {
+      assigned_port.set_value(port);
+    });
+  }};
+  const auto port = assigned_port.get_future().get();
+
+  const auto send = [port](const std::string_view data) {
+    boost::asio::io_context io;
+    boost::asio::ip::tcp::socket socket {io};
+    socket.connect({boost::asio::ip::address_v4::loopback(), port});
+    boost::asio::write(socket, boost::asio::buffer(data));
+    socket.shutdown(boost::asio::ip::tcp::socket::shutdown_send);
+    std::string reply;
+    boost::system::error_code ec;
+    boost::asio::read(socket, boost::asio::dynamic_buffer(reply), ec);
+    return reply;
+  };
+
+  // Cut short right after the chunk data, where the reader does not check on_error.
+  EXPECT_TRUE(send("GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello"sv).empty());
+  EXPECT_TRUE(send("GET / HTTP/1.1\r\nContent-Length: 1000000\r\n\r\n"sv).empty());
+  EXPECT_TRUE(send("GET / HTTP/1.1\r\nConnection: close\r\n\r\n"sv).ends_with("alive"));
+
+  server.stop();
+}
+
 TEST_F(PairingHttpHandlerTest, ConsolePinCompletesOrRejectsTheCertificatePhase) {
   setup(PRIVATE_KEY, PUBLIC_CERT);
   config::sunshine.flags[config::flag::PIN_STDIN] = true;
@@ -691,6 +751,27 @@ TEST_F(PairingSessionRegistryTest, DuplicateUniqueIdIsRejectedWithoutReplacingOr
   ASSERT_EQ(pending.size(), 1);
   EXPECT_EQ(pending.front().id, original_pairing_id);
   EXPECT_EQ(pending.front().name, "Original");
+}
+
+TEST_F(PairingSessionRegistryTest, SameDeviceReplacesItsOwnPendingRequest) {
+  auto session = pending_session("retry", "Client", "192.0.2.10");
+  session.client.cert = "certificate";
+  std::string first_pairing_id;
+  ASSERT_EQ(insert_pair_session(std::move(session), first_pairing_id), pair_session_insert_e::ADDED);
+
+  session = pending_session("retry", "Other", "192.0.2.10");
+  session.client.cert = "other certificate";
+  std::string pairing_id;
+  EXPECT_EQ(insert_pair_session(std::move(session), pairing_id), pair_session_insert_e::ALREADY_EXISTS);
+
+  session = pending_session("retry", "Client", "192.0.2.10");
+  session.client.cert = "certificate";
+  ASSERT_EQ(insert_pair_session(std::move(session), pairing_id), pair_session_insert_e::ADDED);
+  EXPECT_NE(pairing_id, first_pairing_id);
+
+  const auto pending = get_pending_pairings();
+  ASSERT_EQ(pending.size(), 1);
+  EXPECT_EQ(pending.front().id, pairing_id);
 }
 
 TEST_F(PairingSessionRegistryTest, PendingSessionStorageIsBounded) {

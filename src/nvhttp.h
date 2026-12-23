@@ -16,6 +16,9 @@
 #include <string_view>
 #include <vector>
 
+// platform includes
+#include <poll.h>
+
 // lib includes
 #include <boost/property_tree/ptree.hpp>
 #include <nlohmann/json.hpp>
@@ -102,9 +105,17 @@ namespace nvhttp {
     }
 
     virtual ~SunshineHTTPS() {
-      // Gracefully shutdown the TLS connection
+      // Gracefully shutdown the TLS connection.
+      // Bounded: a silent client must not block the single server thread. The short wait still
+      // drains a late request, so the socket closes with FIN and not RST.
       SimpleWeb::error_code ec;
+      lowest_layer().non_blocking(true, ec);
       shutdown(ec);
+      if (ec == boost::asio::error::would_block) {
+        pollfd peer {lowest_layer().native_handle(), POLLIN, 0};
+        poll(&peer, 1, 500);
+        shutdown(ec);
+      }
     }
   };
 

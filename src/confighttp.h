@@ -87,6 +87,14 @@ namespace confighttp {
   void getPendingPairings(const resp_https_t &response, const req_https_t &request);
 
   /**
+   * @brief Change the Web UI credentials, or create them on first setup.
+   *
+   * @param response HTTP response object to populate.
+   * @param request HTTP request data from the client.
+   */
+  void savePassword(const resp_https_t &response, const req_https_t &request);
+
+  /**
    * @brief Cancel an explicitly selected pairing request.
    *
    * @param response HTTP response object to populate.
