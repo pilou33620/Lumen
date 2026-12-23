@@ -17,6 +17,10 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) CGDirectDisplayID displayID;
 @property (nonatomic, assign) int frameRate;
 @property (nonatomic, assign) OSType pixelFormat;
+/// YES when the stream is declared Rec. 601, NO for Rec. 709. ScreenCaptureKit converts to YCbCr itself
+/// when it captures 8 bit 4:2:0, and its matrix has to be the one the client decodes with. Set once
+/// while the capture object is being created, so the capture path reads it without the state lock.
+@property (nonatomic, assign) BOOL rec601Matrix;
 
 /// The dynamic range to capture, held as the raw `SCCaptureDynamicRange` values ScreenCaptureKit
 /// defines: 0 is SDR, 1 is the local-display HDR picture and 2 is the canonical Rec.2100 picture. Raw

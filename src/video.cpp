@@ -543,6 +543,8 @@ namespace video {
     detail::in_flight_frame_tracker_t frame_tracker;  ///< Submitted frames whose packets have not been drained yet.
 
     detail::encode_rate_meter_t encode_rate_meter;  ///< Submit rate of the current measurement window, one per session.
+
+    detail::drain_limit_detector_t drain_limit_detector;  ///< Tells when draining every frame limits the frame rate; disabled by default.
   };
 
   /**
@@ -1856,6 +1858,7 @@ namespace video {
     auto &vps = session.vps;
 
     // send the frame to the encoder
+    const auto send_started = std::chrono::steady_clock::now();
     auto ret = avcodec_send_frame(ctx.get(), frame);
     if (ret < 0) {
       char err_str[AV_ERROR_MAX_STRING_SIZE] {0};
@@ -1874,9 +1877,15 @@ namespace video {
     // the client when the encoder serializes submits. The finished window is logged directly: a
     // second periodic logger on top of a meter that already closes its own window would delay
     // every number by one full window and drop the last window of every session.
-    if (auto rate = session.encode_rate_meter.record(std::chrono::steady_clock::now(), true)) {
+    const auto submitted_at = std::chrono::steady_clock::now();
+    if (auto rate = session.encode_rate_meter.record(submitted_at, true)) {
       auto f = stat_trackers::two_digits_after_decimal();
       BOOST_LOG(debug) << "Video: encode rate: " << f % *rate << " fps";
+    }
+
+    // FFmpeg reads the option on every submit, so it can change while the encoder runs.
+    if (session.drain_limit_detector.record(submitted_at, submitted_at - send_started) && av_opt_set_int(ctx->priv_data, "frame_drain", 2, 0) == 0) {
+      BOOST_LOG(info) << "Video: the encoder cannot hold the requested frame rate one frame at a time, draining every second frame from now on (vt_drain = 2)"sv;
     }
 
     while (ret >= 0) {
@@ -2408,6 +2417,11 @@ namespace video {
       // 0 ==> don't inject, 1 ==> inject for h264, 2 ==> inject for hevc
       config.videoFormat <= 1 ? (1 - static_cast<int>(video_format[encoder_t::VUI_PARAMETERS])) * (1 + config.videoFormat) : 0
     );
+
+    // At 60 fps and below, latency wins over the last few frames per second.
+    if (encoder.name == "videotoolbox"sv && config::video.vt.vt_drain == 1 && config.framerate > 60) {
+      session->drain_limit_detector.frame_interval = std::chrono::nanoseconds {1s} / config.framerate;
+    }
 
     return session;
   }

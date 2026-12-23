@@ -3308,6 +3308,10 @@ supported on the current platform.
             per frame at 50 fps with enabled, about 33 ms at 57 fps with 2, about 49 ms at 59 fps
             with 3, and about 67 ms at 60 fps with disabled. Lower resolutions usually have enough
             headroom that enabled sustains the full frame rate.}
+            @note{Above 60 fps, enabled switches to 2 for the rest of the session when the encoder is
+            measured to be too slow for the requested frame rate. That costs about one frame of latency
+            and is written to the log. Sessions the encoder keeps up with, and all sessions at 60 fps or
+            below, drain on every submit.}
             @note{This option only applies when using macOS, and it is ignored by FFmpeg builds that
             do not provide the frame_drain encoder option.}
         </td>

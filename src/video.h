@@ -883,6 +883,57 @@ namespace video {
     };
 
     /**
+     * @brief Detects a VideoToolbox session that cannot hold its frame rate one frame at a time.
+     *
+     * Draining on every submit gives the lowest latency, but then the frame rate cannot exceed one
+     * frame per encode time. The encoder counts as the limit only when it takes longer than a frame
+     * interval on average and the encode loop does almost nothing but wait for it, so a still picture,
+     * whose rare frames encode slowly, does not qualify.
+     *
+     * A single encoder thread calls this once per submitted frame, so it is not synchronized.
+     */
+    struct drain_limit_detector_t {
+      /**
+       * @brief Account for one submitted frame.
+       *
+       * @param now Timestamp taken once the submit returned.
+       * @param busy How long the submit blocked.
+       * @return True once, when a finished window shows the encoder is the limit.
+       */
+      bool record(std::chrono::steady_clock::time_point now, std::chrono::nanoseconds busy) {
+        if (frame_interval <= std::chrono::nanoseconds::zero()) {
+          return false;
+        }
+        if (window_start == std::chrono::steady_clock::time_point {}) {
+          window_start = now;
+          return false;
+        }
+
+        window_busy += busy;
+        ++window_frames;
+        const auto elapsed = now - window_start;
+        if (elapsed < window) {
+          return false;
+        }
+
+        const bool limited = window_busy > frame_interval * window_frames && window_busy * 10 >= elapsed * 9;
+        window_start = now;
+        window_busy = {};
+        window_frames = 0;
+        if (limited) {
+          frame_interval = {};
+        }
+        return limited;
+      }
+
+      std::chrono::nanoseconds frame_interval {};  ///< Requested frame spacing; zero disables the detection.
+      std::chrono::seconds window {3};  ///< Length of one measurement window.
+      std::chrono::steady_clock::time_point window_start {};  ///< Start of the current window, unset before the first call.
+      std::chrono::nanoseconds window_busy {};  ///< Time spent in submits during the current window.
+      std::int64_t window_frames = 0;  ///< Frames submitted during the current window.
+    };
+
+    /**
      * @brief Per-frame metadata for frames that are still inside an asynchronous encoder.
      *
      * Encoders such as VideoToolbox hold several frames in flight, so the packet returned by

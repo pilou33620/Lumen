@@ -639,6 +639,46 @@ TEST(EncodeRateMeterTest, ReportsRateAndRestarts) {
   EXPECT_DOUBLE_EQ(*idle, 0.0);
 }
 
+namespace {
+  /**
+   * @brief Submit frames at a steady pace for one measurement window and a little more.
+   *
+   * @param detector Detector under test.
+   * @param spacing Time between two submits.
+   * @param busy Time each submit blocks.
+   * @return Number of times the detector reported a limit.
+   */
+  int run_drain_detector(video::detail::drain_limit_detector_t &detector, std::chrono::microseconds spacing, std::chrono::microseconds busy) {
+    int reports = 0;
+    auto now = std::chrono::steady_clock::time_point {std::chrono::seconds {100}};
+    for (const auto end = now + 2 * detector.window + 1s; now < end; now += spacing) {
+      reports += detector.record(now, busy);
+    }
+    return reports;
+  }
+}  // namespace
+
+/**
+ * @brief The drain cadence changes once, and only when the encoder is what limits the frame rate.
+ */
+TEST(DrainLimitDetectorTest, ReportsOnlyAnEncoderThatLimitsTheFrameRate) {
+  using detector_t = video::detail::drain_limit_detector_t;
+  constexpr std::chrono::nanoseconds interval_120 {8333333};
+
+  detector_t slow {.frame_interval = interval_120};
+  EXPECT_EQ(run_drain_detector(slow, 12100us, 12000us), 1);
+
+  detector_t fast {.frame_interval = interval_120};
+  EXPECT_EQ(run_drain_detector(fast, 8333us, 7900us), 0);
+
+  // A still picture: few frames, each slow because the encoder idles in between.
+  detector_t still {.frame_interval = interval_120};
+  EXPECT_EQ(run_drain_detector(still, 100ms, 20ms), 0);
+
+  detector_t disabled;
+  EXPECT_EQ(run_drain_detector(disabled, 12100us, 12000us), 0);
+}
+
 /**
  * @brief VideoToolbox keeps low-latency rate control unless the user turns it off.
  *

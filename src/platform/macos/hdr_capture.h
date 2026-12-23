@@ -11,6 +11,8 @@
 #pragma once
 
 // standard includes
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -374,6 +376,48 @@ namespace platf::macos_hdr {
 
     out_x = scale_one(x);
     out_y = scale_one(y);
+  }
+
+  /**
+   * @brief P010 words that show an 8 bit SDR picture correctly inside a PQ stream, indexed by SDR code.
+   */
+  struct sdr_to_pq_tables_t {
+    std::array<std::uint16_t, 256> luma;  ///< Luma words, with SDR white at `kSdrWhiteNits`.
+    std::array<std::uint16_t, 256> chroma;  ///< Chroma words, scaled by the same ratio as SDR white.
+  };
+
+  /**
+   * @brief Convert a luminance to its SMPTE ST 2084 (PQ) signal level.
+   *
+   * @param nits Luminance in cd/m2.
+   * @return Signal level, from 0 to 1 at 10000 cd/m2.
+   */
+  inline double pq_from_nits(double nits) {
+    const double y = std::pow(nits / 10000.0, 2610.0 / 16384.0);
+    return std::pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+  }
+
+  /**
+   * @brief Tables turning video range 8 bit SDR into video range 10 bit PQ.
+   *
+   * The brightness is right. Saturated colors are approximate, because the primaries are not converted
+   * and the chroma is scaled by a constant.
+   *
+   * @return Tables built on first use.
+   */
+  inline const sdr_to_pq_tables_t &sdr_to_pq_tables() {
+    static const sdr_to_pq_tables_t tables = [] {
+      const double white = pq_from_nits(kSdrWhiteNits);
+      sdr_to_pq_tables_t built {};
+      for (int code = 0; code < 256; ++code) {
+        const double signal = std::clamp((code - 16) / 219.0, 0.0, 1.0);
+        const double linear = signal <= 0.04045 ? signal / 12.92 : std::pow((signal + 0.055) / 1.055, 2.4);
+        built.luma[code] = (std::uint16_t)(std::lround(64.0 + 876.0 * pq_from_nits(linear * kSdrWhiteNits)) << 6);
+        built.chroma[code] = (std::uint16_t)(std::lround(512.0 + (code - 128) * 4.0 * white) << 6);
+      }
+      return built;
+    }();
+    return tables;
   }
 
 }  // namespace platf::macos_hdr

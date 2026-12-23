@@ -6,6 +6,7 @@
  *          The numbers these tests expect are the ones measured in section 10 of `docs/macos_hdr.md`.
  */
 #ifdef __APPLE__
+  #include <algorithm>
   #include <cstdlib>
   #include <limits>
   #include <string>
@@ -158,6 +159,22 @@ TEST(MacosHdrCapture, ScalesChromaticitiesForTheHostMessage) {
   platf::macos_hdr::scale_chromaticity(platf::macos_hdr::kWhitePointX, platf::macos_hdr::kWhitePointY, x, y);
   EXPECT_EQ(15635, x);
   EXPECT_EQ(16450, y);
+}
+
+/**
+ * @brief The 8 bit lock screen keeps its brightness when it is widened into a PQ stream.
+ */
+TEST(MacosHdrCapture, ShowsSdrAtItsOwnBrightnessInsidePq) {
+  const auto &tables = platf::macos_hdr::sdr_to_pq_tables();
+  EXPECT_EQ(tables.luma[0], 64 << 6);
+  EXPECT_EQ(tables.luma[16], 64 << 6);
+  // Section 10.3 of docs/macos_hdr.md measures SDR white at code 509 on the ScreenCaptureKit path.
+  EXPECT_NEAR(tables.luma[235] >> 6, 509, 1);
+  EXPECT_EQ(tables.luma[255], tables.luma[235]);
+  EXPECT_TRUE(std::ranges::is_sorted(tables.luma));
+  EXPECT_EQ(tables.chroma[128], 512 << 6);
+  EXPECT_EQ((tables.chroma[128 + 112] >> 6) - 512, 512 - (tables.chroma[128 - 112] >> 6));
+  EXPECT_TRUE(std::ranges::is_sorted(tables.chroma));
 }
 
 /**

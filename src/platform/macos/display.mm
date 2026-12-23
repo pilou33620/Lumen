@@ -195,6 +195,7 @@ namespace platf {
     const int height;  ///< Pushed frame height.
     const OSType format;  ///< Pushed pixel format, the one ScreenCaptureKit was configured with.
     const OSType source_format;  ///< Format asked from the sources: 8 bit 4:2:0 is widened to P010 here.
+    const bool hdr;  ///< The stream is labelled PQ, so widened SDR values are converted to it.
     CGDirectDisplayID display_id {};  ///< Display being captured.
     std::uint32_t fps {};  ///< Requested frame rate.
     std::atomic<std::uint64_t> pushed {};  ///< Frames pushed since the last report.
@@ -220,13 +221,15 @@ namespace platf {
      * @param width Output width.
      * @param height Output height.
      * @param format Output pixel format.
+     * @param hdr Whether the session streams an HDR (PQ) picture.
      */
-    lock_source_t(SunshineCaptureCallbackGuard *guard, int width, int height, OSType format):
+    lock_source_t(SunshineCaptureCallbackGuard *guard, int width, int height, OSType format, bool hdr):
         guard {guard},
         width {width},
         height {height},
         format {format},
-        source_format {source_format_for(format)} {
+        source_format {source_format_for(format)},
+        hdr {hdr} {
     }
 
     /**
@@ -492,12 +495,13 @@ namespace platf {
           const std::size_t dst_stride = dst_planes ? CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, p) : CVPixelBufferGetBytesPerRow(pixelBuffer);
           const std::size_t rows = std::min(planes[p].rows, dst_planes ? CVPixelBufferGetHeightOfPlane(pixelBuffer, p) : CVPixelBufferGetHeight(pixelBuffer));
           const std::size_t row_bytes = std::min(planes[p].bytes_per_row, widen ? dst_stride / 2 : dst_stride);
+          const std::uint16_t *table = hdr ? (p == 0 ? macos_hdr::sdr_to_pq_tables().luma : macos_hdr::sdr_to_pq_tables().chroma).data() : nullptr;
           for (std::size_t r = 0; r < rows; ++r) {
             const std::uint8_t *src = planes[p].data + r * planes[p].bytes_per_row;
             if (widen) {
               auto dst_row = reinterpret_cast<std::uint16_t *>(dst + r * dst_stride);
               for (std::size_t i = 0; i < row_bytes; ++i) {
-                dst_row[i] = (std::uint16_t) (src[i] << 8);
+                dst_row[i] = table ? table[src[i]] : (std::uint16_t) (src[i] << 8);
               }
             } else {
               std::memcpy(dst + r * dst_stride, src, row_bytes);
@@ -534,6 +538,7 @@ namespace platf {
     }
 
     capture_e capture(const push_captured_image_cb_t &push_captured_image_cb, const pull_free_image_cb_t &pull_free_image_cb, bool *cursor) override {
+      streamed_display = display_id;
       // AVFoundation delivers frames on its own output queue while the polling loop below runs on
       // the capture thread. Both paths touch the image pool owned by video::captureThread(), so
       // every callback goes through the guard to keep that pool single threaded. The guard is
@@ -829,6 +834,7 @@ namespace platf {
     }
 
     capture_e capture(const push_captured_image_cb_t &push_captured_image_cb, const pull_free_image_cb_t &pull_free_image_cb, bool *cursor) override {
+      streamed_display = display_id;
       sc_capture.showsCursor = *cursor;
       sc_capture.dropStaleFrames = config::video.drop_stale_frames_macos;
 
@@ -880,7 +886,7 @@ namespace platf {
         // reinit so ScreenCaptureKit is started again on the unlocked desktop.
         BOOST_LOG(warning) << "SCCapture could not start while the screen is locked, streaming the lock screen until it is unlocked"sv;
         [sc_capture stopCapture];  // a start that completes late must not push frames alongside the lock source
-        lock_source = std::make_unique<lock_source_t>(guard, sc_capture.frameWidth, sc_capture.frameHeight, sc_capture.pixelFormat);
+        lock_source = std::make_unique<lock_source_t>(guard, sc_capture.frameWidth, sc_capture.frameHeight, sc_capture.pixelFormat, hdr_capture);
         lock_source->start(display_id, (std::uint32_t) std::clamp(sc_capture.frameRate, 1, (int) LUMEN_LOCK_MAX_FPS));
         while (lock_capture_screen_locked()) {
           std::this_thread::sleep_for(200ms);
@@ -919,7 +925,7 @@ namespace platf {
         if (const bool locked = lock_capture_screen_locked(); locked != (lock_source != nullptr)) {
           if (locked) {
             BOOST_LOG(warning) << "macOS screen is locked: ScreenCaptureKit cannot capture the lock screen, streaming it from a lock screen capture instead"sv;
-            lock_source = std::make_unique<lock_source_t>(guard, sc_capture.frameWidth, sc_capture.frameHeight, sc_capture.pixelFormat);
+            lock_source = std::make_unique<lock_source_t>(guard, sc_capture.frameWidth, sc_capture.frameHeight, sc_capture.pixelFormat, hdr_capture);
             lock_active->store(true);
             lock_source->start(display_id, (std::uint32_t) std::clamp(sc_capture.frameRate, 1, (int) LUMEN_LOCK_MAX_FPS));
           } else {
@@ -1119,6 +1125,15 @@ namespace platf {
             BOOST_LOG(info) << "Capturing "sv << macos_hdr::to_string(requested_range) << " HDR from display "sv << selected_display_id << ", screen headroom "sv << disp->maximum_potential_edr << "x"sv;
           } else if (requested_range != macos_hdr::capture_dynamic_range_e::sdr) {
             BOOST_LOG(warning) << "capture_dynamic_range_macos = "sv << macos_hdr::to_string(requested_range) << " but capturing SDR: screen headroom "sv << disp->maximum_potential_edr << "x, this machine can capture HDR: "sv << (platform_supports_hdr ? "yes"sv : "no"sv) << ", the client negotiated 10 bit: "sv << (config.dynamicRange > 0 ? "yes"sv : "no"sv);
+          }
+
+          if (hwdevice_type == platf::mem_type_e::videotoolbox) {
+            // The encode thread asks for the same format, but after a reinit it does so once the stream has
+            // already started in BGRA, which costs a CPU map and a conversion per frame until the session ends.
+            disp->sc_capture.pixelFormat = config.dynamicRange > 0 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+            // ScreenCaptureKit, not the encoder, converts to YCbCr then, so it needs the matrix the stream declares.
+            const auto colorspace = video::colorspace_from_client_config(config, disp->hdr_capture).colorspace;
+            disp->sc_capture.rec601Matrix = colorspace == video::colorspace_e::rec601;
           }
 
           disp->width = disp->sc_capture.frameWidth;

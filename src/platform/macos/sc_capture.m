@@ -342,6 +342,10 @@ API_AVAILABLE(macos(12.3))
         config.height = captureHeight;
         config.minimumFrameInterval = CMTimeMake(1, captureFrameRate);
         config.pixelFormat = capturePixelFormat;
+        if (capturePixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) {
+            // The only formats that take a matrix are the 8 bit 4:2:0 ones.
+            config.colorMatrix = self.rec601Matrix ? kCGDisplayStreamYCbCrMatrix_ITU_R_601_4 : kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
+        }
         // The capture thread keeps a pool of images plus frames in flight through the encoder.
         // A queue shallower than that lets ScreenCaptureKit recycle buffers that are still
         // referenced, so the encoder would read recycled pixels.
