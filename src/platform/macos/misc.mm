@@ -402,7 +402,7 @@ namespace platf {
      *
      * @param self_ The delegate instance, which is Qt's.
      * @param app The application asking to terminate.
-     * @return NSTerminateLater, because we terminate on our own schedule.
+     * @return NSTerminateCancel, because we terminate on our own schedule.
      */
     NSApplicationTerminateReply quit_requested(id self_, NSApplication *app) {
       if (!answering_quit_requests.load()) {
@@ -418,14 +418,16 @@ namespace platf {
 
       BOOST_LOG(info) << "macOS asked Lumen to quit, exiting so it can be relaunched"sv;
 
-      // Reply before starting the shutdown: the sender of the request is what decides whether to
-      // relaunch us, and replying only after the last thread has unwound is too late for it.
-      [app replyToApplicationShouldTerminate:YES];
+      // The sender decides whether to relaunch us, and must not read the cancel below as a refusal:
+      // a suspended event gets no reply, so what it sees is this process ending.
+      [[NSAppleEventManager sharedAppleEventManager] suspendCurrentAppleEvent];
 
-      // This is the path the tray's Quit item uses, and it is deliberately not AppKit's own
-      // terminate:, which is the call that was being cancelled in the first place.
-      platf::quit();
-      return NSTerminateLater;
+      // This is the path the tray's Quit item uses. It waits until AppKit is done with this request:
+      // from inside it, closing the tray made AppKit call exit() with our threads still running.
+      dispatch_async(dispatch_get_main_queue(), ^{
+        platf::quit();
+      });
+      return NSTerminateCancel;
     }
   }  // namespace
 
