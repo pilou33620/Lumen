@@ -58,3 +58,25 @@ TEST(MacosVdModePolicy, ModeLeftByQuitGameIsRestored) {
 TEST(MacosVdModePolicy, ModeLeftBehindByBackgroundGameIsRestored) {
   EXPECT_EQ(VD_MODE_RESTORE, vd_mode_action(false, false, kGame, true, kFinder, false));
 }
+
+/**
+ * @brief While streaming, only displays that do not mirror the virtual one yet are reconfigured.
+ */
+TEST(MacosVdModePolicy, OtherDisplaysMirrorTheVirtualOne) {
+  constexpr uint32_t virtual_id = 9;
+  EXPECT_TRUE(vd_mirror_must_change(1, virtual_id, 0, true));
+  EXPECT_TRUE(vd_mirror_must_change(1, virtual_id, 2, true));  // mirrored another monitor
+  EXPECT_FALSE(vd_mirror_must_change(1, virtual_id, virtual_id, true));
+  EXPECT_FALSE(vd_mirror_must_change(virtual_id, virtual_id, 0, true));
+}
+
+/**
+ * @brief After streaming, only displays that mirror the virtual one are released.
+ */
+TEST(MacosVdModePolicy, MirroringIsUndone) {
+  constexpr uint32_t virtual_id = 9;
+  EXPECT_TRUE(vd_mirror_must_change(1, virtual_id, virtual_id, false));
+  EXPECT_FALSE(vd_mirror_must_change(1, virtual_id, 0, false));
+  EXPECT_FALSE(vd_mirror_must_change(1, virtual_id, 2, false));
+  EXPECT_FALSE(vd_mirror_must_change(virtual_id, virtual_id, 0, false));
+}

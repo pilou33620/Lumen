@@ -298,7 +298,7 @@
     "macos_smooth_scrolling_diagnostics_enabled": "Enabled (one-second summaries)",
     "macos_smooth_scrolling_diagnostics_trace": "Trace (every packet and event)",
     "virtual_display": "Automatic virtual display",
-    "virtual_display_desc": "Create a macOS virtual display matching the client's resolution and refresh rate when streaming starts.",
+    "virtual_display_desc": "Create a macOS virtual display matching the client's resolution and refresh rate when streaming starts. The other displays mirror it until the stream ends, so no window can open outside the stream.",
     "virtual_display_resolution": "Virtual display resolution",
     "virtual_display_resolution_desc": "Fixed resolution for the virtual display, for example 3840x2160. Leave empty to use the resolution requested by the client.",
     "virtual_display_fps": "Virtual display refresh rate",

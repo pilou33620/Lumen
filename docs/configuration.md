@@ -1512,7 +1512,7 @@ supported on the current platform.
 <table>
     <tr>
         <td>Description</td>
-        <td colspan="2">On macOS, create a virtual display matching the client's resolution and refresh rate when a stream starts. The vd_helper executable must be installed beside the host executable.</td>
+        <td colspan="2">On macOS, create a virtual display matching the client's resolution and refresh rate when a stream starts. The other displays mirror it until the stream ends, so no window can open outside the stream, even on a monitor that is off but still plugged in. The vd_helper executable must be installed beside the host executable.</td>
     </tr>
     <tr>
         <td>Default</td>

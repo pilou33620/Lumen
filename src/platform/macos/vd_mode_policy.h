@@ -1,10 +1,11 @@
 /**
  * @file src/platform/macos/vd_mode_policy.h
- * @brief What vd_helper does when the virtual display's mode changes: keep it, or put the session's mode back.
+ * @brief What vd_helper does when the virtual display's mode changes, and which displays it mirrors.
  */
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -54,6 +55,18 @@ extern "C" {
       return VD_MODE_CREDIT_FRONT;  // the game came up after a launcher that was in front during the switch
     }
     return VD_MODE_RESTORE;  // the game is in the background (Cmd-Tab) and left the desktop in a default mode
+  }
+
+  /**
+   * @brief Whether a display's mirroring must change for the wanted state.
+   * @param display_id The display.
+   * @param virtual_id The virtual display, which never mirrors anything.
+   * @param mirrored_id The display that display_id mirrors, 0 for none.
+   * @param want_mirrored Displays must mirror the virtual display, or stop doing so.
+   * @return true when display_id has to be reconfigured.
+   */
+  static inline bool vd_mirror_must_change(uint32_t display_id, uint32_t virtual_id, uint32_t mirrored_id, bool want_mirrored) {
+    return display_id != virtual_id && (mirrored_id == virtual_id) != want_mirrored;
   }
 
 #ifdef __cplusplus

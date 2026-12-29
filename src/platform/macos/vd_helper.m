@@ -11,6 +11,7 @@
  *   1. SLSConfigureDisplayEnabled activates it in WindowServer's display list
  *   2. CGConfigureDisplayMirrorOfDisplay(kCGNullDirectDisplay) forces extend mode
  *      (macOS may auto-mirror new displays, hiding them from CGGetActiveDisplayList)
+ *   3. The other displays mirror ours while streaming, so no window can open outside the stream
  * Compiled with ARC (-fobjc-arc).
  */
 #import <Foundation/Foundation.h>
@@ -442,15 +443,88 @@ static void evaluateMode(void) {
   CGDisplayModeRelease(current);
 }
 
+static BOOL mirrorOthers = NO;  // streaming: the other displays must mirror the virtual one
+
 /**
- * @brief CoreGraphics reconfiguration callback: look at the virtual display's mode once a switch is done.
+ * @brief Make every other display mirror the virtual display, or stop mirroring it.
+ *
+ * Only for this process: macOS undoes it when the helper exits, even after a crash.
+ *
+ * @param virtualID The virtual display.
+ * @param mirrored YES to mirror, NO to stop.
+ * @return YES when a display was reconfigured.
+ */
+static BOOL setOthersMirrored(CGDirectDisplayID virtualID, BOOL mirrored) {
+  // Online, not active: a monitor that is asleep or already mirrored is missing from the active list.
+  CGDirectDisplayID online[32];
+  uint32_t count = 0;
+  CGDisplayConfigRef config = NULL;
+  if (CGGetOnlineDisplayList(32, online, &count) != kCGErrorSuccess || CGBeginDisplayConfiguration(&config) != kCGErrorSuccess || !config) {
+    vdlog("Could not list or configure the other displays\n");
+    return NO;
+  }
+  uint32_t changed = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    if (vd_mirror_must_change(online[i], virtualID, CGDisplayMirrorsDisplay(online[i]), mirrored)) {
+      // shortcut: displays the user mirrored with each other come back separate with virtual_display_persist,
+      // remember each one's master if someone needs it.
+      CGConfigureDisplayMirrorOfDisplay(config, online[i], mirrored ? virtualID : kCGNullDirectDisplay);
+      changed++;
+    }
+  }
+  if (changed == 0) {
+    CGCancelDisplayConfiguration(config);
+    return NO;
+  }
+  const CGError err = CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly);
+  vdlog("%s %u other display(s): %d\n", mirrored ? "Mirrored onto" : "Stopped mirroring onto", changed, err);
+  return err == kCGErrorSuccess;
+}
+
+/**
+ * @brief Mirror the virtual display on the others while streaming.
+ *
+ * An app reopens its window on the display it was last on, and a monitor that is off but still cabled counts.
+ *
+ * @param virtualID The virtual display, already main.
+ * @param virtualWidth Its width in pixels.
+ */
+static void mirrorOtherDisplays(CGDirectDisplayID virtualID, int virtualWidth) {
+  if (!mirrorOthers || !setOthersMirrored(virtualID, YES)) {
+    return;
+  }
+  usleep(500000);  // 500ms
+  if (!CGDisplayIsActive(virtualID) || CGDisplayMirrorsDisplay(virtualID) != kCGNullDirectDisplay) {
+    vdlog("Display %u is no longer the one drawn, undoing the mirroring\n", virtualID);
+    mirrorOthers = NO;
+    setOthersMirrored(virtualID, NO);
+    usleep(500000);  // 500ms
+    makeVirtualDisplayMain(virtualID, virtualWidth);
+  }
+  // Mirroring can switch the mode to one the other display supports; a running game keeps its own.
+  if (modeChangerPid == 0 || kill(modeChangerPid, 0) != 0) {
+    restoreWantedMode("displays mirrored");
+  }
+}
+
+/**
+ * @brief CoreGraphics reconfiguration callback: mirror a display that was just connected, and look at the
+ * virtual display's mode once a switch is done.
  * @param display Display that changed.
  * @param flags What changed.
  * @param userInfo Unused.
  */
 static void onDisplayReconfigured(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *userInfo) {
   (void)userInfo;
-  if (display != watchedID || !(flags & kCGDisplaySetModeFlag) || (flags & kCGDisplayBeginConfigurationFlag)) {
+  if (flags & kCGDisplayBeginConfigurationFlag) {
+    return;
+  }
+  if (display != watchedID && (flags & kCGDisplayAddFlag)) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      mirrorOtherDisplays(watchedID, (int)CGDisplayBounds(watchedID).size.width);
+    });
+  }
+  if (display != watchedID || !(flags & kCGDisplaySetModeFlag)) {
     return;
   }
   vdlog("Mode switch on display %u (flags=0x%x)\n", display, flags);
@@ -705,6 +779,11 @@ int main(int argc, const char *argv[]) {
     vdlog("Display %u (%dx%d@%dHz) - %s in active list (%u total)\n",
             resultID, width, height, fps, found ? "FOUND" : "NOT found", count);
 
+    if (found) {
+      mirrorOthers = YES;
+      mirrorOtherDisplays(resultID, width);
+    }
+
     // Log all active displays for debugging
     {
       CGDirectDisplayID activeDisplays[32];
@@ -754,7 +833,13 @@ int main(int argc, const char *argv[]) {
               restoreWantedMode("display reused");
             }
             makeVirtualDisplayMain(resultID, width);
+            mirrorOthers = YES;
+            mirrorOtherDisplays(resultID, width);
           } else if (action == 2) {
+            mirrorOthers = NO;
+            if (setOthersMirrored(resultID, NO)) {
+              usleep(300000);  // 300ms: the original display gets its own bounds back
+            }
             restoreOriginalMain(resultID, originalMainID);
           }
         }

@@ -85,7 +85,9 @@ uint32_t virtual_display_create(int width, int height, int fps, bool hidpi) {
     NSLog(@"[Sunshine] Reusing persistent virtual display %u (pid=%d, %dx%d@%dHz)",
           vd_display_id, vd_helper_pid, width, height, fps);
     kill(vd_helper_pid, SIGUSR1);
-    usleep(250000); // 250ms for WindowServer main-display swap
+    uint32_t online = 0;
+    CGGetOnlineDisplayList(0, NULL, &online);
+    usleep(online > 1 ? 1000000 : 250000);  // main-display swap, plus mirroring when there are other displays
     vd_reused = true;
     uint32_t reused_id = vd_display_id;
     pthread_mutex_unlock(&vd_mutex);
